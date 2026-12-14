@@ -1,4 +1,7 @@
-import React, { useState } from 'react';
+import { Clipboard } from '@capacitor/clipboard';
+import { createId } from '../utils/createId';
+import { Capacitor } from '@capacitor/core';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Gamepad2,
@@ -20,6 +23,7 @@ import {
   Link as LinkIcon,
   Copy,
   Check,
+  ChevronDown,
   KeyRound,
   PlusCircle,
   ExternalLink,
@@ -32,7 +36,7 @@ import { playWinSound, playMessageSound } from '../utils/sound';
 export interface GameInfo {
   id: string;
   title: string;
-  gameType: 'higher_card' | 'dice_roll' | 'spin_wheel' | 'tournament';
+  gameType: 'higher_card' | 'dice_roll' | 'tournament';
   category: string;
   icon: string;
   payoutBadge: string;
@@ -52,7 +56,7 @@ export interface PrivateMatchInstance {
   inviteLink: string;
   gameId: string;
   gameTitle: string;
-  gameType: 'higher_card' | 'dice_roll' | 'spin_wheel' | 'tournament';
+  gameType: 'higher_card' | 'dice_roll' | 'tournament';
   gameIcon: string;
   matchName: string;
   hostId: string;
@@ -61,8 +65,13 @@ export interface PrivateMatchInstance {
   hostVipTier?: string | null;
   entryCoins: number;
   createdAt: string;
+  createdAtMs?: number;
   status: 'waiting_for_friend' | 'in_progress';
 }
+
+const MATCHES_KEY = 'genc_private_friendly_matches';
+const LATEST_MATCH_LIMIT = 10;
+const isNativeApp = Capacitor.isNativePlatform();
 
 const AVAILABLE_GAMES: GameInfo[] = [
   {
@@ -71,17 +80,18 @@ const AVAILABLE_GAMES: GameInfo[] = [
     gameType: 'higher_card',
     category: 'Cards & Strategy',
     icon: '🃏',
-    payoutBadge: '2.2x Multiplier',
-    description: 'Fast-paced friendly card duel. Draw a card higher than your real opponent to sweep the pot.',
+    payoutBadge: 'Winner Takes Pot',
+    description: 'Fast-paced friendly card duel. Draw a card higher than the second player to sweep the pot.',
     playingCount: 18,
     activeMatches: 9,
     avgMatchTime: '30 seconds',
     stakes: 'Free or 10 – 50 Coins',
     maxReward: '110 Coins / round',
     rules: [
-      'Both players enter the friendly match with an equal coin contribution (or free play).',
-      'One card is drawn from a standard cosmic deck (Aces high).',
-      'Higher card value wins 2.2x payout. Ties refund initial coins.',
+      'Take turns picking one face-down card.',
+      'Highest to lowest: A, K, Q, J, 10, 9, 8, 7, 6, 5, 4, 3, 2.',
+      'Suits have equal value.',
+      'The higher card wins the pot. A tie refunds both entries.',
     ],
     activeRooms: [
       { name: 'Gaming Haven', count: 8 },
@@ -95,46 +105,21 @@ const AVAILABLE_GAMES: GameInfo[] = [
     gameType: 'dice_roll',
     category: 'Dice & Luck',
     icon: '🎲',
-    payoutBadge: '2.1x Multiplier',
-    description: 'Throw dual dice across the friendly table. Beat your real opponent total to claim victory.',
+    payoutBadge: 'Winner Takes Pot',
+    description: 'Throw dual dice across the friendly table. Beat the second player’s total to claim victory.',
     playingCount: 24,
     activeMatches: 12,
     avgMatchTime: '20 seconds',
     stakes: 'Free or 10 – 50 Coins',
     maxReward: '105 Coins / round',
     rules: [
-      'Choose coin entry between 10 and 50 coins (or play for free).',
-      'Roll two 6-sided dice against your friend or real community challenger.',
-      'Highest sum wins 2.1x pot. Identical sums trigger coin refund.',
+      'Each player rolls two dice in the spotlight.',
+      'The higher total wins the pot. A tie refunds both entries.',
     ],
     activeRooms: [
       { name: 'Gaming Haven', count: 12 },
       { name: 'Anime & Manga Fan Club', count: 8 },
       { name: 'World Vibez', count: 4 },
-    ],
-  },
-  {
-    id: 'game-spin-wheel',
-    title: 'Lucky Wheel of Fortune',
-    gameType: 'spin_wheel',
-    category: 'Jackpot & Multiplier',
-    icon: '🎡',
-    payoutBadge: 'Up to 100 Coins',
-    description: 'Spin the neon nebula wheel head-to-head with a real player for multipliers and grand jackpot coins.',
-    playingCount: 31,
-    activeMatches: 16,
-    avgMatchTime: '15 seconds',
-    stakes: '10 Coins / spin',
-    maxReward: '100 Coins Jackpot',
-    rules: [
-      'Each spin costs a flat entry of 10 coins.',
-      'Prizes range from 0, 5, 15, 25, 50, up to 100 coins jackpot.',
-      'Bonus XP awarded on every spin win.',
-    ],
-    activeRooms: [
-      { name: 'World Vibez', count: 15 },
-      { name: 'K-Pop Universe', count: 10 },
-      { name: 'Gaming Haven', count: 6 },
     ],
   },
   {
@@ -151,9 +136,8 @@ const AVAILABLE_GAMES: GameInfo[] = [
     stakes: '25 Coins Entry',
     maxReward: 'Grand Trophy & Entire Pot',
     rules: [
-      '8 real players enter single-elimination friendly bracket.',
-      'Winners advance automatically to next round.',
-      'Tournament champion takes the entire coin prize pool + 50 XP bonus.',
+      'Eight players compete in a knockout bracket.',
+      'The champion takes the pot.',
     ],
     activeRooms: [
       { name: 'Gaming Haven', count: 6 },
@@ -197,23 +181,6 @@ const INITIAL_COMMUNITY_MATCHES: PrivateMatchInstance[] = [
     createdAt: '7m ago',
     status: 'waiting_for_friend',
   },
-  {
-    id: 'match-chloe-3',
-    code: 'VIBEZ-3382',
-    inviteLink: 'https://ais-dev.genc-vibez.app/?match=VIBEZ-3382',
-    gameId: 'game-spin-wheel',
-    gameTitle: 'Lucky Wheel of Fortune',
-    gameType: 'spin_wheel',
-    gameIcon: '🎡',
-    matchName: "Chloe's Nebula Spin-off",
-    hostId: 'user-chloe',
-    hostName: 'Chloe Rivera',
-    hostPhoto: '/public/avatars/default-3-alien.png',
-    hostVipTier: 'elite',
-    entryCoins: 10,
-    createdAt: '11m ago',
-    status: 'waiting_for_friend',
-  },
 ];
 
 interface GamingViewProps {
@@ -223,6 +190,7 @@ interface GamingViewProps {
 export default function GamingView({ onSelectRoom }: GamingViewProps) {
   const { user, friends } = useAuth();
   const [activeGameType, setActiveGameType] = useState<GameInfo['gameType']>('higher_card');
+  const [fixedEntry, setFixedEntry] = useState<number>();
   const [activeMiniGame, setActiveMiniGame] = useState<boolean>(false);
   const [activeTourney, setActiveTourney] = useState<boolean>(false);
   const [selectedFriendOpponent, setSelectedFriendOpponent] = useState<{ id: string; name: string; photoUrl: string } | null>(null);
@@ -243,19 +211,31 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
   const [joinError, setJoinError] = useState<string | null>(null);
 
   // Community & User matches list
-  const [activeMatches, setActiveMatches] = useState<PrivateMatchInstance[]>(INITIAL_COMMUNITY_MATCHES);
+  const [createdMatches, setCreatedMatches] = useState<PrivateMatchInstance[]>(() => {
+    const saved = localStorage.getItem(MATCHES_KEY);
+    return saved ? JSON.parse(saved) : [];
+  });
+  const activeMatches = [...createdMatches, ...INITIAL_COMMUNITY_MATCHES].sort(
+    (a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0),
+  );
+  const latestMatches = activeMatches.slice(0, LATEST_MATCH_LIMIT);
+  const olderMatches = activeMatches.slice(LATEST_MATCH_LIMIT);
 
-  const totalPlaying = AVAILABLE_GAMES.reduce((acc, g) => acc + g.playingCount, 0);
+  useEffect(() => {
+    localStorage.setItem(MATCHES_KEY, JSON.stringify(createdMatches));
+  }, [createdMatches]);
 
   const handleLaunchFriendlyGame = (
     gameType: GameInfo['gameType'],
-    opponent?: { id: string; name: string; photoUrl: string } | null
+    opponent?: { id: string; name: string; photoUrl: string } | null,
+    entryCoins?: number,
   ) => {
-    setActiveGameType(gameType);
-    setSelectedFriendOpponent(opponent || null);
     if (gameType === 'tournament') {
       setActiveTourney(true);
     } else {
+      setActiveGameType(gameType);
+      setSelectedFriendOpponent(opponent || null);
+      setFixedEntry(entryCoins);
       setActiveMiniGame(true);
     }
   };
@@ -276,10 +256,10 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
     e.preventDefault();
     const game = AVAILABLE_GAMES.find((g) => g.gameType === creatorGameType) || AVAILABLE_GAMES[0];
     const code = `VIBEZ-${Math.floor(1000 + Math.random() * 9000)}`;
-    const link = `${window.location.origin}/?match=${code}`;
+    const link = isNativeApp ? code : `${window.location.origin}/?match=${code}`;
 
     const newInstance: PrivateMatchInstance = {
-      id: `match-${Date.now()}`,
+      id: createId(),
       code,
       inviteLink: link,
       gameId: game.id,
@@ -293,19 +273,25 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
       hostVipTier: user.vipTier,
       entryCoins: creatorEntryCoins,
       createdAt: 'Just now',
+      createdAtMs: Date.now(),
       status: 'waiting_for_friend',
     };
 
     setCreatedMatch(newInstance);
-    setActiveMatches((prev) => [newInstance, ...prev]);
+    setCreatedMatches((prev) => [newInstance, ...prev]);
     setCreatorStep('share');
     playWinSound();
   };
 
-  const handleCopyLink = (linkToCopy?: string) => {
+  const handleCopyLink = async (linkToCopy?: string) => {
     const text = linkToCopy || (createdMatch ? createdMatch.inviteLink : '');
     if (!text) return;
-    navigator.clipboard.writeText(text);
+    try {
+      if (isNativeApp) await Clipboard.write({ string: text });
+      else await navigator.clipboard.writeText(text);
+    } catch {
+      return;
+    }
     setCopiedLink(true);
     playMessageSound();
     setTimeout(() => setCopiedLink(false), 2200);
@@ -333,7 +319,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
         id: match.hostId,
         name: match.hostName,
         photoUrl: match.hostPhoto,
-      });
+      }, match.entryCoins);
     } else {
       // Connect to real player match with that code
       setJoinModalOpen(false);
@@ -353,8 +339,82 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
       id: match.hostId,
       name: match.hostName,
       photoUrl: match.hostPhoto,
-    });
+    }, match.entryCoins);
   };
+
+  function renderMatch(m: PrivateMatchInstance) {
+    const isMyMatch = m.hostId === user.id;
+    return (
+      <div
+        key={m.id}
+        className="p-3.5 rounded-2xl bg-[#120e24] border border-white/10 hover:border-purple-500/40 transition-all grid gap-3 shadow-lg group relative overflow-hidden sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_auto] sm:items-center"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="relative shrink-0">
+              <img
+                src={m.hostPhoto}
+                alt={m.hostName}
+                className="w-10 h-10 rounded-xl object-cover bg-zinc-800 ring-1 ring-white/10"
+              />
+              <div className="absolute -bottom-1 -right-1 w-3 h-3 rounded-full border-2 border-[#120e24] bg-emerald-400" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="font-bold text-xs text-white truncate">{m.matchName}</span>
+                {isMyMatch && (
+                  <span className="text-[8px] font-black uppercase px-1 py-0.2 rounded bg-purple-500/20 text-purple-300">
+                    You
+                  </span>
+                )}
+              </div>
+              <div className="text-[10px] text-zinc-400 flex items-center gap-1 truncate">
+                <span>Host: {m.hostName}</span>
+                <span>•</span>
+                <span className="text-zinc-500">{m.createdAt}</span>
+              </div>
+            </div>
+          </div>
+
+          <span className="text-xl p-1.5 rounded-xl bg-white/[0.04] shrink-0">{m.gameIcon}</span>
+        </div>
+
+        {/* Match Details */}
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <div className="p-2 rounded-xl bg-white/[0.02] border border-white/5">
+            <span className="text-[9px] text-zinc-500 uppercase font-black block">Game</span>
+            <span className="font-bold text-zinc-200 truncate block">{m.gameTitle}</span>
+          </div>
+
+          <div className="p-2 rounded-xl bg-white/[0.02] border border-white/5">
+            <span className="text-[9px] text-zinc-500 uppercase font-black block">Entry</span>
+            <span className="font-bold text-amber-300 flex items-center gap-1">
+              {m.entryCoins === 0 ? 'Free Play' : `${m.entryCoins} Coins`}
+            </span>
+          </div>
+        </div>
+
+        {/* Actions: Join or Copy Link */}
+        <div className="flex items-center gap-2 pt-2 border-t border-white/5 sm:border-0 sm:pt-0">
+          <button
+            onClick={() => handleCopyLink(isNativeApp ? m.code : m.inviteLink)}
+            className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/10 text-zinc-300 hover:text-white transition-colors"
+            title={isNativeApp ? 'Copy match code' : 'Copy invite link'}
+          >
+            <Copy className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() => handleJoinExistingMatch(m)}
+            className="flex-1 py-1.5 px-3 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:brightness-110 active:scale-95 text-white font-extrabold text-xs transition-all shadow-md shadow-purple-600/30 flex items-center justify-center gap-1.5"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>{isMyMatch ? 'Enter Your Table' : 'Join Match Table'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6 pb-24 animate-fadeIn">
@@ -363,240 +423,104 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
         <div className="relative z-10 max-w-2xl space-y-3">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-500/20 border border-purple-500/30 text-purple-300 text-xs font-extrabold uppercase tracking-wider">
             <HeartHandshake className="w-3.5 h-3.5 text-pink-400" />
-            <span>Private Friendly Matches • Real Players Only</span>
+            <span>Local Gaming Arena</span>
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-            Friendly 1v1 Gaming Hub
+            Gaming Arena
           </h1>
 
           <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-            Create private match instances, generate direct invite links for your friends, or jump into friendly tables.
-            Always 100% real player matches — play directly with your friends.
+            Take turns in Higher Card or watch each die land in the Dice Roll arena.
+          </p>
+          <p className="inline-flex items-center gap-2 rounded-full bg-amber-400/15 px-3 py-1.5 text-sm font-bold text-amber-200">
+            <Coins size={16} aria-hidden="true" /> {user.coins.toLocaleString()} coins
           </p>
 
-          {/* Quick Actions & Live Stats Bar */}
-          <div className="pt-2 flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => handleOpenCreator('higher_card')}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 text-white font-black text-xs hover:brightness-110 active:scale-95 transition-all shadow-lg shadow-purple-600/30 flex items-center gap-2"
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>Create Friendly Match & Link</span>
-            </button>
 
-            <button
-              onClick={() => setJoinModalOpen(true)}
-              className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/10 text-zinc-200 border border-white/10 font-bold text-xs transition-colors flex items-center gap-1.5"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-purple-400" />
-              <span>Join with Code / Link</span>
-            </button>
-
-            <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-300 text-xs font-bold">
-              <Coins className="w-3.5 h-3.5 text-amber-400 fill-amber-400" />
-              <span>{user.coins} Coins</span>
-            </div>
-          </div>
         </div>
 
         {/* Ambient glow */}
         <div className="absolute top-0 right-0 w-80 h-80 bg-pink-500/10 rounded-full blur-3xl pointer-events-none" />
       </div>
 
+      <section className="space-y-3" aria-labelledby="available-games">
+        <div className="flex items-center justify-between gap-2">
+          <h2 id="available-games" className="flex items-center gap-2 font-extrabold text-white">
+            <Flame aria-hidden="true" className="h-4 w-4 text-pink-400" /> Available Games
+          </h2>
+          <span className="text-xs text-zinc-400 lg:hidden">Swipe for more</span>
+        </div>
+        <div role="region" tabIndex={0} aria-label="Available game cards"
+          className="flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain pb-2 focus-visible:outline-2 focus-visible:outline-violet-400">
+          {AVAILABLE_GAMES.map((game) => (
+            <article key={game.id}
+              className="flex min-w-0 shrink-0 basis-[min(83%,19rem)] snap-start flex-col gap-3 rounded-2xl border border-white/10 bg-[#120f24] p-4 sm:basis-[44%] lg:basis-[calc((100%-1.5rem)/3)]">
+              <div className="flex items-center gap-2">
+                <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/10 text-xl">{game.icon}</span>
+                <h3 className="font-extrabold text-white">{game.title}</h3>
+              </div>
+              <ul aria-label={`${game.title} rules`} className="flex-1 list-disc space-y-1 pl-4 text-xs leading-relaxed text-zinc-300">
+                {game.rules.map((rule) => <li key={rule}>{rule}</li>)}
+              </ul>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+                <button type="button" onClick={() => handleOpenCreator(game.gameType)}
+                  className="text-xs font-bold text-purple-300 hover:text-white">Generate link</button>
+                <button type="button" onClick={() => handleLaunchFriendlyGame(game.gameType)}
+                  className="rounded-xl bg-violet-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-violet-600">
+                  {game.gameType === 'tournament' ? 'View bracket' : 'Play 1v1'}
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </section>
+
       {/* Active Private Friendly Matches (Invite & Join Tables) */}
-      <div className="space-y-3">
+      <section className="space-y-3" aria-labelledby="private-friendly-matches">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-pink-400" />
-            <h2 className="font-extrabold text-sm sm:text-base text-white">Private Friendly Matches</h2>
+            <h2 id="private-friendly-matches" className="font-extrabold text-sm sm:text-base text-white">Private Friendly Matches</h2>
             <span className="text-[10px] px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-300 font-black">
               Direct Invite Links
             </span>
           </div>
 
-          <button
-            onClick={() => handleOpenCreator('higher_card')}
-            className="text-xs font-bold text-purple-300 hover:text-purple-200 flex items-center gap-1"
-          >
-            <span>+ New Match</span>
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {activeMatches.map((m) => {
-            const isMyMatch = m.hostId === user.id;
-            return (
-              <div
-                key={m.id}
-                className="p-3.5 rounded-2xl bg-[#120e24] border border-white/10 hover:border-purple-500/40 transition-all flex flex-col justify-between space-y-3 shadow-lg group relative overflow-hidden"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="relative shrink-0">
-                      <img
-                        src={m.hostPhoto}
-                        alt={m.hostName}
-                        className="w-10 h-10 rounded-xl object-cover bg-zinc-800 ring-1 ring-white/10"
-                      />
-                      <div className="absolute -bottom-1 -right-1 w-3 h-3 rounded-full border-2 border-[#120e24] bg-emerald-400" />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-bold text-xs text-white truncate">{m.matchName}</span>
-                        {isMyMatch && (
-                          <span className="text-[8px] font-black uppercase px-1 py-0.2 rounded bg-purple-500/20 text-purple-300">
-                            You
-                          </span>
-                        )}
-                      </div>
-                      <div className="text-[10px] text-zinc-400 flex items-center gap-1 truncate">
-                        <span>Host: {m.hostName}</span>
-                        <span>•</span>
-                        <span className="text-zinc-500">{m.createdAt}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <span className="text-xl p-1.5 rounded-xl bg-white/[0.04] shrink-0">{m.gameIcon}</span>
-                </div>
-
-                {/* Match Details */}
-                <div className="grid grid-cols-2 gap-2 text-[11px]">
-                  <div className="p-2 rounded-xl bg-white/[0.02] border border-white/5">
-                    <span className="text-[9px] text-zinc-500 uppercase font-black block">Game</span>
-                    <span className="font-bold text-zinc-200 truncate block">{m.gameTitle}</span>
-                  </div>
-
-                  <div className="p-2 rounded-xl bg-white/[0.02] border border-white/5">
-                    <span className="text-[9px] text-zinc-500 uppercase font-black block">Entry</span>
-                    <span className="font-bold text-amber-300 flex items-center gap-1">
-                      {m.entryCoins === 0 ? 'Free Play' : `${m.entryCoins} Coins`}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Actions: Join or Copy Link */}
-                <div className="flex items-center gap-2 pt-2 border-t border-white/5">
-                  <button
-                    onClick={() => handleCopyLink(m.inviteLink)}
-                    className="p-2 rounded-xl bg-white/[0.05] hover:bg-white/10 text-zinc-300 hover:text-white transition-colors"
-                    title="Copy invite link to clipboard"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-
-                  <button
-                    onClick={() => handleJoinExistingMatch(m)}
-                    className="flex-1 py-1.5 px-3 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 hover:brightness-110 active:scale-95 text-white font-extrabold text-xs transition-all shadow-md shadow-purple-600/30 flex items-center justify-center gap-1.5"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>{isMyMatch ? 'Enter Your Table' : 'Join Match Table'}</span>
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Available Games Showcase */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Flame className="w-4 h-4 text-pink-400" />
-            <h2 className="font-extrabold text-sm sm:text-base text-white">Available Games</h2>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" onClick={() => setJoinModalOpen(true)}
+              className="flex items-center gap-1 text-xs font-bold text-zinc-300 hover:text-white">
+              <KeyRound aria-hidden="true" size={14} /> Join with code
+            </button>
+            <button type="button" onClick={() => handleOpenCreator('higher_card')}
+              className="text-xs font-bold text-purple-300 hover:text-purple-200">+ New Match</button>
           </div>
-          <span className="text-xs text-zinc-400">All games support private invite links & real 1v1 play</span>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {AVAILABLE_GAMES.map((game) => (
-            <div
-              key={game.id}
-              onClick={() => handleLaunchFriendlyGame(game.gameType, null)}
-              className="group p-5 rounded-2xl bg-[#120f24] border border-white/10 hover:border-purple-500/50 hover:shadow-xl hover:shadow-purple-500/15 transition-all duration-300 cursor-pointer flex flex-col justify-between space-y-4 relative overflow-hidden"
-            >
-              {/* Card Top */}
-              <div>
-                <div className="flex items-start justify-between gap-3 mb-2">
-                  <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-white/[0.05] border border-white/10 flex items-center justify-center text-2xl group-hover:scale-110 transition-transform">
-                      {game.icon}
-                    </div>
-                    <div>
-                      <h3 className="font-extrabold text-base text-white group-hover:text-purple-300 transition-colors">
-                        {game.title}
-                      </h3>
-                      <span className="text-[11px] font-semibold text-zinc-400">
-                        {game.category} • Real Player 1v1
-                      </span>
-                    </div>
-                  </div>
-
-                  <span className="px-2.5 py-1 rounded-full bg-pink-500/20 border border-pink-500/30 text-pink-300 text-[10px] font-black uppercase tracking-wider shrink-0">
-                    {game.payoutBadge}
-                  </span>
-                </div>
-
-                <p className="text-xs text-zinc-400 leading-relaxed line-clamp-2">
-                  {game.description}
-                </p>
-              </div>
-
-              {/* Match Format & Real Players */}
-              <div className="pt-3 border-t border-white/5 space-y-2.5">
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="p-2 rounded-xl bg-white/[0.03] border border-white/5 flex items-center gap-2">
-                    <div className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                    <div>
-                      <div className="text-[10px] text-zinc-500 font-bold uppercase">Live Active</div>
-                      <div className="font-black text-emerald-400 text-xs">
-                        {game.playingCount} real players
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="p-2 rounded-xl bg-white/[0.03] border border-white/5 flex items-center gap-2">
-                    <HeartHandshake className="w-3.5 h-3.5 text-pink-400 shrink-0" />
-                    <div>
-                      <div className="text-[10px] text-zinc-500 font-bold uppercase">Format</div>
-                      <div className="font-black text-pink-300 text-xs truncate">
-                        1v1 Match
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Footer Buttons */}
-                <div className="flex items-center justify-between text-xs pt-1">
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleOpenCreator(game.gameType);
-                    }}
-                    className="text-xs font-bold text-purple-300 hover:text-white flex items-center gap-1 transition-colors"
-                  >
-                    <LinkIcon className="w-3.5 h-3.5" />
-                    <span>Generate Link</span>
-                  </button>
-
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleLaunchFriendlyGame(game.gameType, null);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-600 to-pink-600 text-white font-extrabold text-xs flex items-center gap-1.5 hover:brightness-110 active:scale-95 transition-all shadow-md shadow-purple-600/30"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    <span>Play 1v1</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          ))}
+        <div className="grid grid-cols-1 gap-3">
+          {latestMatches.map(renderMatch)}
         </div>
-      </div>
+        {olderMatches.length > 0 && (
+          <details className="group/matches rounded-2xl border border-white/10 p-3">
+            <summary className="flex cursor-pointer items-center gap-2 rounded-lg text-sm font-bold text-violet-200 focus-visible:outline-2 focus-visible:outline-violet-400">
+              More matches ({olderMatches.length})
+              <ChevronDown aria-hidden="true" className="h-4 w-4 group-open/matches:rotate-180" />
+            </summary>
+            <div className="mt-3 grid grid-cols-1 gap-3">{olderMatches.map(renderMatch)}</div>
+          </details>
+        )}
+      </section>
+
+      <section aria-labelledby="host-tournament"
+        className="flex items-center gap-4 rounded-2xl border border-violet-400/25 bg-gradient-to-r from-violet-950 to-[#1b142c] p-4">
+        <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-amber-300/15 text-amber-200">
+          <Trophy size={21} aria-hidden="true" />
+        </span>
+        <div>
+          <h2 id="host-tournament" className="font-extrabold text-white">Host Tournament</h2>
+          <p className="mt-0.5 text-sm font-medium text-violet-200">Coming soon</p>
+        </div>
+      </section>
 
       {/* FRIENDLY MATCH CREATOR MODAL (Generate Private Match & Invite Link) */}
       {creatorModalOpen && (
@@ -679,7 +603,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
                     {[
                       { amt: 0, label: 'Free' },
                       { amt: 10, label: '10 Coins' },
-                      { amt: 25, label: '25 Coins' },
+                      { amt: 20, label: '20 Coins' },
                       { amt: 50, label: '50 Coins' },
                     ].map((entry) => (
                       <button
@@ -701,7 +625,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
                 {/* Real Player Notice */}
                 <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 text-xs flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>Real Player Guaranteed: Friends join directly through your generated link. 100% real players.</span>
+                  <span>Match codes identify local tables in this preview. Both players take turns on the same device.</span>
                 </div>
 
                 {/* Submit Button */}
@@ -749,8 +673,8 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
                 {/* Direct Invite Link Generator Box */}
                 <div className="space-y-1.5">
                   <label className="text-xs font-bold text-zinc-300 block flex items-center justify-between">
-                    <span>Direct Invite Link</span>
-                    <span className="text-[10px] text-purple-300 font-normal">Friends click to join table</span>
+                    <span>{isNativeApp ? 'Match Code' : 'Direct Invite Link'}</span>
+                    <span className="text-[10px] text-purple-300 font-normal">{isNativeApp ? 'Use in Join by Code' : 'Friends click to join table'}</span>
                   </label>
                   <div className="flex items-center gap-2">
                     <input
@@ -768,7 +692,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
                       }`}
                     >
                       {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedLink ? 'Copied!' : 'Copy Link'}</span>
+                      <span>{copiedLink ? 'Copied!' : isNativeApp ? 'Copy Code' : 'Copy Link'}</span>
                     </button>
                   </div>
                 </div>
@@ -776,7 +700,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
                 {/* 1-Click Send to Friends */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-zinc-300">Send Link Directly to Friends</span>
+                    <span className="text-xs font-bold text-zinc-300">{isNativeApp ? 'Invite Friends' : 'Send Link Directly to Friends'}</span>
                     <span className="text-[10px] text-zinc-500">{friends.length} friends</span>
                   </div>
 
@@ -835,7 +759,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
                     type="button"
                     onClick={() => {
                       setCreatorModalOpen(false);
-                      handleLaunchFriendlyGame(createdMatch.gameType, null);
+                      handleLaunchFriendlyGame(createdMatch.gameType, null, createdMatch.entryCoins);
                     }}
                     className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:brightness-110 active:scale-95 text-white font-black text-xs transition-all shadow-md shadow-purple-600/30 flex items-center justify-center gap-1.5"
                   >
@@ -911,17 +835,17 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
         </div>
       )}
 
-      {/* Mini-Games Panel with real-player opponent support */}
-      <GamePanel
-        isOpen={activeMiniGame}
-        onClose={() => {
-          setActiveMiniGame(false);
-          setSelectedFriendOpponent(null);
-        }}
-        roomId="room-world"
-        initialGame={activeGameType as any}
-        friendOpponent={selectedFriendOpponent}
-      />
+      {activeMiniGame && activeGameType !== 'tournament' && (
+        <GamePanel
+          onClose={() => {
+            setActiveMiniGame(false);
+            setSelectedFriendOpponent(null);
+          }}
+          initialGame={activeGameType}
+          fixedEntry={fixedEntry}
+          friendOpponent={selectedFriendOpponent}
+        />
+      )}
 
       {/* Tournament Bracket Modal */}
       <TournamentModal

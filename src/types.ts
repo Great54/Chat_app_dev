@@ -1,3 +1,6 @@
+import type { DailySpinUsage } from './utils/dailySpin';
+import type { Collection, ScratchPack } from './utils/mysteryShop';
+
 export type VipTier = 'pro' | 'elite' | null;
 
 export interface User {
@@ -6,8 +9,14 @@ export interface User {
   username: string;
   displayName: string;
   photoUrl: string;
+  coverUrl?: string;
+  welcomeTourPending?: boolean;
   bio: string;
   coins: number;
+  collection?: Collection;
+  scratchPack?: ScratchPack;
+  charmGiftCursor?: number;
+  dailySpin?: DailySpinUsage;
   xp: number;
   level: number;
   vipTier: VipTier;
@@ -65,7 +74,7 @@ export interface DirectMessage {
 export interface GameSession {
   id: string;
   roomId: string;
-  gameType: 'higher_card' | 'dice_roll' | 'spin_wheel';
+  gameType: 'higher_card' | 'dice_roll';
   hostId: string;
   hostName: string;
   entryFee: number;
@@ -140,6 +149,7 @@ export interface Notification {
   actorName?: string;
   actorPhoto?: string;
   time: string;
+  createdAt?: number;
   read: boolean;
 }
 
@@ -186,7 +196,7 @@ export interface CoinTransaction {
   id: string;
   userId: string;
   amount: number;
-  type: 'room_join' | 'chat_reward' | 'game_bet' | 'game_win' | 'top_up' | 'vip_purchase' | 'gift_send' | 'gift_receive';
+  type: 'room_join' | 'chat_reward' | 'game_bet' | 'game_win' | 'top_up' | 'vip_purchase' | 'gift_send' | 'gift_receive' | 'box_purchase' | 'box_reward' | 'daily_spin' | 'tournament_win' | 'tournament_entry' | 'game_refund';
   description: string;
   createdAt: string;
 }

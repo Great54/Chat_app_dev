@@ -1,4 +1,4 @@
-"""Iteration 6: dynamic tournament size + dynamic entry fee + 50/50 pot split tests.
+"""Iteration 6: dynamic tournament size + dynamic entry fee + duel payouts and larger game pot split tests.
 Covers in-room game host (custom entryFee/maxPlayers), full game flow, and
 tournament create/run with sizes 2/4/5/8/16 + validation + regression endpoints.
 """
@@ -145,10 +145,10 @@ class TestGameHostDynamic:
         assert d["maxPlayers"] == 6
 
 
-# =================== GAME FULL FLOW (50/50) ===================
+# =================== GAME FULL FLOW ===================
 
-class TestGameFullFlow5050:
-    def test_2_player_50coin_5050_split(self):
+class TestGameFullFlow:
+    def test_2_player_50coin_winner_takes_pot(self):
         alice = _register("g2a")
         bob = _register("g2b")
         _join_hub(alice)
@@ -165,17 +165,13 @@ class TestGameFullFlow5050:
         time.sleep(GAME_TIMER_SLEEP)
         final = requests.get(f"{BASE}/games/{gid}", headers=alice["headers"], timeout=10).json()
         assert final["status"] == "completed"
-        # 50/50 even split of pot=100 → 50 / 50
-        assert final["winnerShare"] == 50
-        assert final["runnerShare"] == 50
+        assert final["winnerShare"] == 100
+        assert final["runnerShare"] == 0
         assert final["winnerShare"] + final["runnerShare"] == final["pot"]
 
-        # Both end +0 net coins (paid 50, received 50). winner has +10 pts, runner-up +5 pts (not checked here).
-        end_alice = _coins(alice)
-        end_bob = _coins(bob)
-        # net change = -50 entry + share (50 or 50)
-        for start, end in [(alice_start, end_alice), (bob_start, end_bob)]:
-            assert end - start == 0  # paid 50, got 50 back
+        for player, start in [(alice, alice_start), (bob, bob_start)]:
+            net = 50 if player["id"] == final["winnerId"] else -50
+            assert _coins(player) - start == net
 
     def test_3_player_25coin_odd_pot_split(self):
         a = _register("g3a")

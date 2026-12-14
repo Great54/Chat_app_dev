@@ -1,41 +1,46 @@
 import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import Navbar from './components/Navbar';
+import PrivateMessages, { type MessageRecipient } from './components/PrivateMessages';
 import TabBar, { TabType } from './components/TabBar';
 import RoomsView from './views/RoomsView';
 import RoomDetailView from './views/RoomDetailView';
+import RoomWelcomeDialog from './components/RoomWelcomeDialog';
+import { INITIAL_ROOMS } from './utils/storage';
+import { playRoomEnterSound } from './utils/sound';
 import LeaderboardView from './views/LeaderboardView';
 import GamingView from './views/GamingView';
+import ShopView from './views/ShopView';
 import ProfileView from './views/ProfileView';
 import AuthView from './views/AuthView';
-import ProfilePopupModal from './components/ProfilePopupModal';
+import WelcomeTour from './components/WelcomeTour';
 
 function AppInner() {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
+  return isAuthenticated ? <AuthenticatedApp key={user.id} /> : <AuthView />;
+}
+
+function AuthenticatedApp() {
+  const { user, isInteractionBlocked, updateProfile } = useAuth();
   const [activeTab, setActiveTab] = useState<TabType>('rooms');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
-  const [initialDmUser, setInitialDmUser] = useState<{ id: string; name: string } | null>(null);
-  const [selectedUserModal, setSelectedUserModal] = useState<any>(null);
+  const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
+  const pendingRoom = INITIAL_ROOMS.find(room => room.id === pendingRoomId);
+  const [privateMessagesOpen, setPrivateMessagesOpen] = useState(false);
+  const [dmRecipient, setDmRecipient] = useState<MessageRecipient | null>(null);
 
-  // If user is not logged in, show Login / Sign Up / Forgot Password page
-  if (!isAuthenticated) {
-    return <AuthView />;
-  }
+  const isLight = activeTab === 'rooms' || activeTab === 'shop' || activeTab === 'profile' || Boolean(activeRoomId);
 
-  const isLight = activeTab === 'rooms' || Boolean(activeRoomId);
-
-  const handleSelectRoom = (roomId: string) => {
-    setActiveRoomId(roomId);
-  };
+  const handleSelectRoom = setPendingRoomId;
 
   const handleLeaveRoom = () => {
     setActiveRoomId(null);
   };
 
-  const handleOpenDm = (user: { id: string; name: string }) => {
-    setActiveRoomId(null);
-    setInitialDmUser(user);
-    setActiveTab('profile'); // Friends & DMs are housed in Profile section
+  const handleOpenDm = (recipient?: MessageRecipient) => {
+    if (recipient && (recipient.id === user.id || isInteractionBlocked(recipient.id))) return;
+    setDmRecipient(recipient ?? null);
+    setPrivateMessagesOpen(true);
   };
 
   const handleTabChange = (tab: TabType) => {
@@ -45,50 +50,51 @@ function AppInner() {
 
   return (
     <div
-      className={`min-h-screen flex flex-col font-sans transition-colors duration-300 selection:bg-purple-500 selection:text-white ${
-        isLight ? 'bg-[#f8fafc] text-slate-800' : 'bg-[#0c0c12] text-white'
+      data-section={activeRoomId ? 'room' : activeTab}
+      className={`${activeRoomId ? 'overflow-hidden' : 'min-h-screen'} flex flex-col font-sans transition-colors duration-300 selection:bg-purple-500 selection:text-white ${
+        isLight ? 'app-section-light text-slate-800' : 'bg-[#0c0c12] text-white'
       }`}
     >
-      <Navbar
-        onSelectRoom={handleSelectRoom}
-        onSelectUser={(u) => setSelectedUserModal(u)}
-        isLight={isLight}
-      />
+      {!activeRoomId && <Navbar onOpenProfile={() => handleTabChange('profile')} isLight={isLight} onOpenMessages={() => handleOpenDm()} />}
 
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 py-4 sm:py-6 transition-all duration-300">
+      <main className={`mx-auto w-full max-w-6xl ${activeRoomId ? 'min-h-0' : 'flex-1 px-4 py-4 sm:py-6'}`}>
         {activeRoomId ? (
-          <div key={`room-${activeRoomId}`} className="animate-fadeIn">
-            <RoomDetailView
-              roomId={activeRoomId}
-              onBack={handleLeaveRoom}
-              onOpenDm={handleOpenDm}
-            />
-          </div>
+          <RoomDetailView key={activeRoomId} roomId={activeRoomId} onBack={handleLeaveRoom} onOpenProfile={() => handleTabChange('profile')} onOpenDm={handleOpenDm} onOpenMessages={() => handleOpenDm()} />
         ) : (
           <div className="animate-fadeIn">
             {activeTab === 'rooms' && <RoomsView onSelectRoom={handleSelectRoom} />}
             {activeTab === 'leaderboard' && <LeaderboardView onOpenDm={handleOpenDm} />}
             {activeTab === 'gaming' && <GamingView onSelectRoom={handleSelectRoom} />}
+            {activeTab === 'shop' && <ShopView />}
             {activeTab === 'profile' && (
               <ProfileView
-                initialDmUser={initialDmUser}
-                onClearDm={() => setInitialDmUser(null)}
+                onOpenShop={() => handleTabChange('shop')}
+                onOpenDm={handleOpenDm}
               />
             )}
           </div>
         )}
       </main>
 
+      {user.welcomeTourPending && (
+        <WelcomeTour key={user.id} onNavigate={handleTabChange}
+          onClose={() => updateProfile({ welcomeTourPending: false })} />
+      )}
+
+      {pendingRoom && <RoomWelcomeDialog key={pendingRoom.id} room={pendingRoom}
+        onClose={() => setPendingRoomId(null)}
+        onEnter={() => {
+          setActiveRoomId(pendingRoom.id);
+          setPendingRoomId(null);
+          playRoomEnterSound();
+        }} />}
+
+      <PrivateMessages key={user.id} isOpen={privateMessagesOpen} recipient={dmRecipient}
+        onSelect={setDmRecipient} onClose={() => setPrivateMessagesOpen(false)} />
+
       {!activeRoomId && (
         <TabBar activeTab={activeTab} onTabChange={handleTabChange} isLight={isLight} />
       )}
-
-      <ProfilePopupModal
-        isOpen={!!selectedUserModal}
-        onClose={() => setSelectedUserModal(null)}
-        targetUser={selectedUserModal}
-        onOpenDm={handleOpenDm}
-      />
     </div>
   );
 }

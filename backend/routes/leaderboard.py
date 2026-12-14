@@ -6,19 +6,23 @@ from datetime import datetime, timedelta
 from bson import ObjectId
 from fastapi import Depends
 
-from server import api_router, db, get_current_user
+from server import api_router, db, effective_vip_tier, get_current_user
 
 # ==================== LEADERBOARD ====================
 
 @api_router.get("/leaderboard/vip")
 async def get_vip_leaderboard(limit: int = 50):
     """Top VIP users — Elite first, then Pro"""
-    users = await db.users.find(
-        {"vipTier": {"$in": ["pro", "elite"]}}
-    ).to_list(limit)
+    now = datetime.now().timestamp()
+    users = await db.users.find({"$or": [
+        {"vipTier": {"$in": ["pro", "elite"]}},
+        {"razorpayPaidThrough.pro": {"$gt": now}},
+        {"razorpayPaidThrough.elite": {"$gt": now}},
+    ]}).to_list(length=None)
+    users = [user for user in users if effective_vip_tier(user)]
     # Sort: Elite first then Pro, then by coins desc
     tier_rank = {"elite": 0, "pro": 1}
-    users.sort(key=lambda u: (tier_rank.get(u.get("vipTier"), 99), -u.get("coins", 0)))
+    users.sort(key=lambda u: (tier_rank.get(effective_vip_tier(u), 99), -u.get("coins", 0)))
     return [
         {
             "rank": idx + 1,
@@ -26,7 +30,7 @@ async def get_vip_leaderboard(limit: int = 50):
             "username": user["username"],
             "displayName": user["displayName"],
             "photoUrl": user.get("photoUrl"),
-            "vipTier": user.get("vipTier"),
+            "vipTier": effective_vip_tier(user),
             "coins": user.get("coins", 0),
         } for idx, user in enumerate(users[:limit])
     ]
@@ -64,7 +68,7 @@ async def get_points_leaderboard(limit: int = 50):
             "username": user["username"],
             "displayName": user["displayName"],
             "photoUrl": user.get("photoUrl"),
-            "vipTier": user.get("vipTier"),
+            "vipTier": effective_vip_tier(user),
             "pointsEarned": user.get("pointsEarned", 0),
             "gameWins": user.get("gameWins", 0),
             "gameRunnerUps": user.get("gameRunnerUps", 0),
@@ -109,7 +113,7 @@ async def get_coins_spent_leaderboard(limit: int = 50):
             "username": u["username"],
             "displayName": u["displayName"],
             "photoUrl": u.get("photoUrl"),
-            "vipTier": u.get("vipTier"),
+            "vipTier": effective_vip_tier(u),
             "coinsSpent": r["spent"],
         })
     return leaderboard

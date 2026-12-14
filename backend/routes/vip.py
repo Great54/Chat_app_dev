@@ -2,6 +2,7 @@
 
 Extracted from server.py during the P1 refactor (Jun 2026)."""
 
+import os
 from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 from bson import ObjectId
@@ -11,6 +12,7 @@ from server import (
     api_router,
     db,
     add_coins,
+    create_notification,
     get_current_user,
     get_tier_config,
     get_allowed_badge_ids,
@@ -39,7 +41,9 @@ async def get_vip_tiers():
 
 @api_router.post("/vip/purchase")
 async def purchase_vip(req: VipPurchase, current_user: dict = Depends(get_current_user)):
-    """Buy a VIP tier with coins"""
+    """Legacy coin purchases for deployments without paid subscriptions."""
+    if os.getenv("RAZORPAY_KEY_ID"):
+        raise HTTPException(410, "Subscribe to VIP through Razorpay.")
     user_id = str(current_user["_id"])
     
     if req.tier not in VIP_TIERS_CONFIG:
@@ -83,7 +87,7 @@ async def purchase_vip(req: VipPurchase, current_user: dict = Depends(get_curren
     )
     
     # Notification
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": user_id,
         "title": f"👑 Welcome to {tier_config['name']}!",
         "body": f"You received {tier_config['bonusCoins']} bonus coins and {tier_config['vouchers']} vouchers.",

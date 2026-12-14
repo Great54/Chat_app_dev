@@ -119,6 +119,8 @@ async def create_vip_checkout(
     request: Request,
     current_user: dict = Depends(get_current_user),
 ):
+    if os.getenv("RAZORPAY_KEY_ID"):
+        raise HTTPException(410, "Subscribe to VIP through Razorpay.")
     pkg = VIP_PACKAGES.get(body.packageId)
     if not pkg:
         raise HTTPException(400, "Unknown package")

@@ -1,8 +1,83 @@
+import { createId } from '../utils/createId';
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { User, VipTier, Friend, Notification, CoinTransaction, Gift, Post, PostComment } from '../types';
-import { INITIAL_USER, INITIAL_FRIENDS, INITIAL_NOTIFICATIONS, INITIAL_ROOMS, GIFTS_CATALOG, INITIAL_POSTS } from '../utils/storage';
+import { User, VipTier, Friend, Notification, CoinTransaction, Post, PostComment } from '../types';
+import { INITIAL_USER, INITIAL_FRIENDS, INITIAL_NOTIFICATIONS, INITIAL_ROOMS, INITIAL_POSTS } from '../utils/storage';
 import { playNotificationSound, setSoundsEnabled, areSoundsEnabled, playWinSound, playMessageSound } from '../utils/sound';
+import { CHARMS, EMPTY_COLLECTION, INLAYS, MYSTERY_BOXES, expireCollection, openMysteryBox, type ScratchPack, type CharmId, type InlayId } from '../utils/mysteryShop';
+import { applyCharmGifts, CHARM_GIFT_KEY, loadCharmGifts, validateCharmGift, type CharmItemGift } from '../utils/charmItemGifts';
+import { watchItemExpiry } from '../utils/watchItemExpiry';
+import { loadLocalProfile, readLocalUser, saveLocalProfile } from '../utils/localProfiles';
+import { localSpinDay, SPIN_PRIZES, spinsRemaining } from '../utils/dailySpin';
 import confetti from 'canvas-confetti';
+
+const NOTIFICATION_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
+const NOTIFICATION_LIMIT = 80;
+const LEGACY_TIME_UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+function retainNotifications(notifications: Notification[], now = Date.now()): Notification[] {
+  return notifications
+    .filter(({ title }) => !/^(new room member$|level up!)/i.test(title.trim()))
+    .map((notification) => {
+      if (notification.type === 'gift' && /^(Charm item received|Item added to your charm)$/.test(notification.title)) {
+        notification = {
+          ...notification,
+          title: notification.title.replace(/charm/gi, word => word === 'Charm' ? 'Companion' : 'companion'),
+          message: notification.message.replace(/ charm\.$/, ' companion.'),
+        };
+      }
+      if (notification.createdAt !== undefined) return { ...notification, createdAt: notification.createdAt };
+
+      // Older browser data only has the relative time shown in the UI.
+      const age = notification.time.match(/^(\d+)\s*([mhd])(?:inutes?|ours?|ays?)? ago$/i);
+      const unit = age?.[2].toLowerCase() as keyof typeof LEGACY_TIME_UNITS | undefined;
+      const elapsed = age && unit ? Number(age[1]) * LEGACY_TIME_UNITS[unit] : 0;
+      return { ...notification, createdAt: now - elapsed };
+    })
+    .filter(({ createdAt }) => createdAt > now - NOTIFICATION_MAX_AGE_MS)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, NOTIFICATION_LIMIT);
+}
+
+function mergeCharmGiftNotifications(userId: string, current: Notification[], gifts: CharmItemGift[]): Notification[] {
+  const known = new Set(current.map(({ id }) => id));
+  const received = gifts.flatMap((gift): Notification[] => {
+    const id = `charm-item:${gift.id}`;
+    const item = INLAYS[gift.itemId];
+    const charm = CHARMS[gift.charmId];
+    const createdAt = Date.parse(gift.sentAt);
+    if (gift.recipientId !== userId || known.has(id) || !item || !charm || !Number.isFinite(createdAt)) return [];
+    known.add(id);
+    return [{
+      id,
+      title: 'Companion item received',
+      message: `${gift.senderName} sent ${item.name} to your ${charm.name} companion.`,
+      type: 'gift',
+      time: new Date(createdAt).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }),
+      createdAt,
+      read: false,
+    }];
+  });
+  return retainNotifications([...current, ...received]);
+}
+
+function loadNotifications(userId: string, allowLegacy = false): Notification[] {
+  const saved = localStorage.getItem(`genc_notifications:${userId}`)
+    ?? (allowLegacy ? localStorage.getItem('genc_notifications') : null);
+  return mergeCharmGiftNotifications(userId, saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS, loadCharmGifts());
+}
+
+export interface BlockedProfile {
+  id: string;
+  name: string;
+  photoUrl?: string;
+}
+
+const BLOCKED_PREFIX = 'genc_blocked:';
+
+function loadBlockedProfiles(userId: string): BlockedProfile[] {
+  const saved = localStorage.getItem(BLOCKED_PREFIX + userId);
+  return saved ? JSON.parse(saved) : [];
+}
 
 interface AuthContextType {
   user: User;
@@ -13,20 +88,28 @@ interface AuthContextType {
   posts: Post[];
   soundEnabled: boolean;
   toggleFavorite: (roomId: string) => void;
+  giftCharmItem: (recipientId: string, charmId: CharmId, itemId: InlayId) => Promise<string | null>;
+  receivedCharmItems: CharmItemGift[];
   updateProfile: (updates: Partial<User>) => void;
   addCoins: (amount: number, description: string, type?: CoinTransaction['type']) => boolean;
-  addXp: (amount: number) => void;
-  buyVip: (tier: 'pro' | 'elite') => boolean;
   customizeAura: (auraType: User['auraType'], auraColor: string) => void;
-  sendGiftToUser: (gift: Gift, receiverName: string) => boolean;
+  showPaidVip: (tier: VipTier, paidThrough: number | null) => void;
+  claimDailySpin: () => number | null;
+  buyMysteryBox: (boxId: string) => ScratchPack | null;
+  revealScratchCard: (packId: string, index: number) => void;
   toggleMute: () => void;
   markNotificationsAsRead: () => void;
   autoJoin: () => { roomId: string; roomName: string } | null;
-  addFriend: (usernameOrName: string) => boolean;
+  addFriend: (usernameOrName: string, targetId?: string) => boolean;
   removeFriend: (id: string) => void;
   createPost: (roomId: string, roomName: string, text: string, imageBase64?: string | null) => void;
   likePost: (postId: string) => void;
   commentOnPost: (postId: string, text: string) => void;
+  blockedProfiles: BlockedProfile[];
+  blockProfile: (profile: BlockedProfile) => void;
+  unblockProfile: (id: string) => void;
+  isInteractionBlocked: (id: string) => boolean;
+  getProfileStats: (targetId: string) => { likes: number; friends: number; liked: boolean };
   likeUserProfile: (targetUserId: string, targetName: string) => void;
   reportPost: (postId: string, reason: string, details?: string) => void;
   isAuthenticated: boolean;
@@ -36,28 +119,160 @@ interface AuthContextType {
   resetPassword: (userIdOrEmail: string, newPassword?: string) => { success: boolean; message: string };
 }
 
+const FRIEND_BOOK_PREFIX = 'genc_friends:';
+const PROFILE_LIKE_PREFIX = 'genc_profile_like:';
+
+function loadFriends(userId: string): Friend[] {
+  const saved = localStorage.getItem(FRIEND_BOOK_PREFIX + userId);
+  if (saved) return JSON.parse(saved);
+  if (userId === INITIAL_USER.id) {
+    const legacy = localStorage.getItem('genc_friends');
+    return legacy ? JSON.parse(legacy) : INITIAL_FRIENDS;
+  }
+  return [];
+}
+
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User>(() => {
     const saved = localStorage.getItem('genc_user');
-    return saved ? JSON.parse(saved) : INITIAL_USER;
+    return saved ? readLocalUser(saved) : INITIAL_USER;
   });
+
+  useEffect(() => {
+    function refreshGifts(event: StorageEvent) {
+      if (event.key !== CHARM_GIFT_KEY) return;
+      const gifts = loadCharmGifts();
+      setUser((current) => applyCharmGifts(current, gifts));
+      setNotificationInbox((inbox) => ({
+        ...inbox,
+        notifications: mergeCharmGiftNotifications(inbox.userId, inbox.notifications, gifts),
+      }));
+    }
+    window.addEventListener('storage', refreshGifts);
+    return () => window.removeEventListener('storage', refreshGifts);
+  }, []);
+
+  useEffect(() => {
+    if (!user.collection?.inlays.length) return;
+    const nextExpiry = Math.min(...user.collection.inlays.map(copy => copy.expiresAt));
+    const expire = () => setUser(current => {
+      if (!current.collection) return current;
+      const collection = expireCollection(current.collection);
+      return collection === current.collection ? current : { ...current, collection };
+    });
+    return watchItemExpiry(nextExpiry, expire);
+  }, [user.collection]);
+
+  async function giftCharmItem(recipientId: string, charmId: CharmId, itemId: InlayId) {
+    function transfer() {
+      const sender = loadLocalProfile(user.id) ?? user;
+      const recipient = loadLocalProfile(recipientId);
+      if (isInteractionBlocked(recipientId)) return 'You can’t send an item to this profile.';
+      const problem = validateCharmGift(sender, recipient, charmId, itemId);
+      if (problem) return problem;
+      const copy = sender.collection?.inlays.find(copy => copy.itemId === itemId && copy.expiresAt > Date.now());
+      if (!copy) return 'That item has expired.';
+      const gifts = [...loadCharmGifts(), {
+        id: createId(), senderId: sender.id, senderName: sender.displayName,
+        recipientId, charmId, itemId, itemCopyId: copy.copyId, expiresAt: copy.expiresAt, sentAt: new Date().toISOString(),
+      }];
+      localStorage.setItem(CHARM_GIFT_KEY, JSON.stringify(gifts));
+      setUser(applyCharmGifts(sender, gifts));
+      return null;
+    }
+
+    try {
+      return navigator.locks ? await navigator.locks.request(CHARM_GIFT_KEY, transfer) : transfer();
+    } catch {
+      return 'Could not send the item. Try again.';
+    }
+  }
+
+  const [paidVip, setPaidVip] = useState<{ userId: string; tier: VipTier; until: number } | null>(null);
+  const paidVipTier = paidVip?.userId === user.id && paidVip.until > Date.now() ? paidVip.tier : null;
+  const displayVipTier = user.vipTier === 'elite' ? 'elite' : paidVipTier ?? user.vipTier;
+
+  useEffect(() => {
+    if (!paidVip) return;
+    const timer = window.setInterval(() => {
+      if (paidVip.until <= Date.now()) setPaidVip(null);
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, [paidVip]);
+
+  function showPaidVip(tier: VipTier, paidThrough: number | null) {
+    setPaidVip(tier && paidThrough ? { userId: user.id, tier, until: paidThrough * 1000 } : null);
+  }
 
   const [favoriteRoomIds, setFavoriteRoomIds] = useState<string[]>(() => {
     const saved = localStorage.getItem('genc_favorites');
     return saved ? JSON.parse(saved) : ['room-world', 'room-games'];
   });
 
-  const [notifications, setNotifications] = useState<Notification[]>(() => {
-    const saved = localStorage.getItem('genc_notifications');
-    return saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS;
-  });
+  const [notificationInbox, setNotificationInbox] = useState(() => ({
+    userId: user.id,
+    notifications: loadNotifications(user.id, true),
+  }));
+  if (notificationInbox.userId !== user.id) {
+    setNotificationInbox({ userId: user.id, notifications: loadNotifications(user.id) });
+  }
+  const { notifications } = notificationInbox;
 
-  const [friends, setFriends] = useState<Friend[]>(() => {
-    const saved = localStorage.getItem('genc_friends');
-    return saved ? JSON.parse(saved) : INITIAL_FRIENDS;
-  });
+  const setNotifications = (update: (current: Notification[]) => Notification[]) => {
+    setNotificationInbox((inbox) => ({ ...inbox, notifications: update(inbox.notifications) }));
+  };
+
+  const [friendBook, setFriendBook] = useState(() => ({ userId: user.id, friends: loadFriends(user.id) }));
+  if (friendBook.userId !== user.id) setFriendBook({ userId: user.id, friends: loadFriends(user.id) });
+  const { friends } = friendBook;
+  const setFriends = (update: (current: Friend[]) => Friend[]) =>
+    setFriendBook(book => ({ ...book, friends: update(book.friends) }));
+  const [, refreshProfileStats] = useState(0);
+
+  useEffect(() => {
+    function refresh(event: StorageEvent) {
+      if (!event.key || event.key.startsWith(PROFILE_LIKE_PREFIX) || event.key.startsWith(FRIEND_BOOK_PREFIX)) {
+        refreshProfileStats(version => version + 1);
+      }
+    }
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, []);
+
+  const [blockedBook, setBlockedBook] = useState(() => ({ userId: user.id, profiles: loadBlockedProfiles(user.id) }));
+  if (blockedBook.userId !== user.id) setBlockedBook({ userId: user.id, profiles: loadBlockedProfiles(user.id) });
+  const blockedProfiles = blockedBook.userId === user.id ? blockedBook.profiles : [];
+
+  const isInteractionBlocked = (id: string) => blockedProfiles.some(profile => profile.id === id)
+    || loadBlockedProfiles(id).some(profile => profile.id === user.id);
+
+  function blockProfile(profile: BlockedProfile) {
+    if (profile.id === user.id) return;
+    const current = loadBlockedProfiles(user.id);
+    if (current.some(entry => entry.id === profile.id)) return;
+    const profiles = [...current, profile];
+    localStorage.setItem(BLOCKED_PREFIX + user.id, JSON.stringify(profiles));
+    setBlockedBook({ userId: user.id, profiles });
+    removeFriend(profile.id);
+  }
+
+  function unblockProfile(id: string) {
+    const profiles = loadBlockedProfiles(user.id).filter(profile => profile.id !== id);
+    localStorage.setItem(BLOCKED_PREFIX + user.id, JSON.stringify(profiles));
+    setBlockedBook({ userId: user.id, profiles });
+  }
+
+  useEffect(() => {
+    function refreshBlocks(event: StorageEvent) {
+      if (!event.key?.startsWith(BLOCKED_PREFIX)) return;
+      if (event.key === BLOCKED_PREFIX + user.id) setBlockedBook({ userId: user.id, profiles: loadBlockedProfiles(user.id) });
+      else refreshProfileStats(version => version + 1);
+    }
+    window.addEventListener('storage', refreshBlocks);
+    return () => window.removeEventListener('storage', refreshBlocks);
+  }, [user.id]);
 
   const [transactions, setTransactions] = useState<CoinTransaction[]>(() => {
     const saved = localStorage.getItem('genc_transactions');
@@ -84,7 +299,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [posts]);
 
   useEffect(() => {
-    localStorage.setItem('genc_user', JSON.stringify(user));
+    saveLocalProfile(user);
   }, [user]);
 
   useEffect(() => {
@@ -92,12 +307,33 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [favoriteRoomIds]);
 
   useEffect(() => {
-    localStorage.setItem('genc_notifications', JSON.stringify(notifications));
-  }, [notifications]);
+    const { userId, notifications } = notificationInbox;
+    localStorage.setItem(`genc_notifications:${userId}`, JSON.stringify(notifications));
+    localStorage.removeItem('genc_notifications');
+    const oldest = notifications[notifications.length - 1];
+    if (oldest?.createdAt === undefined) return;
+
+    const timeout = window.setTimeout(
+      () => setNotificationInbox((current) =>
+        current.userId === userId
+          ? { ...current, notifications: retainNotifications(current.notifications) }
+          : current,
+      ),
+      Math.max(0, oldest.createdAt + NOTIFICATION_MAX_AGE_MS - Date.now()),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [notificationInbox]);
+
+  const addNotification = (notification: Notification) => {
+    const createdAt = Date.now();
+    setNotifications((current) =>
+      retainNotifications([{ ...notification, createdAt }, ...current], createdAt),
+    );
+  };
 
   useEffect(() => {
-    localStorage.setItem('genc_friends', JSON.stringify(friends));
-  }, [friends]);
+    localStorage.setItem(FRIEND_BOOK_PREFIX + friendBook.userId, JSON.stringify(friendBook.friends));
+  }, [friendBook]);
 
   useEffect(() => {
     localStorage.setItem('genc_transactions', JSON.stringify(transactions));
@@ -111,17 +347,30 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const updateProfile = (updates: Partial<User>) => {
     setUser((prev) => ({ ...prev, ...updates }));
+    if (!updates.collection) return;
+
+    for (const charmId of updates.collection.charms) {
+      const itemId = updates.collection.charmInlays[charmId];
+      if (!itemId || itemId === user.collection?.charmInlays[charmId]) continue;
+      addNotification({
+        id: createId(),
+        title: 'Item added to your companion',
+        message: `You added ${INLAYS[itemId].name} to your ${CHARMS[charmId].name} companion.`,
+        type: 'gift',
+        time: 'Just now',
+        read: false,
+      });
+    }
   };
 
   const addCoins = (amount: number, description: string, type: CoinTransaction['type'] = 'top_up'): boolean => {
     if (amount < 0 && user.coins + amount < 0) {
       return false; // Insufficient coins
     }
-    const newCoins = Math.max(0, user.coins + amount);
-    setUser((prev) => ({ ...prev, coins: newCoins }));
+    setUser((prev) => ({ ...prev, coins: Math.max(0, prev.coins + amount) }));
 
     const tx: CoinTransaction = {
-      id: `tx-${Date.now()}`,
+      id: createId(),
       userId: user.id,
       amount,
       type,
@@ -132,101 +381,78 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return true;
   };
 
-  const addXp = (amount: number) => {
-    setUser((prev) => {
-      const nextXp = prev.xp + amount;
-      const nextLevel = Math.floor(nextXp / 100);
-      if (nextLevel > prev.level) {
-        // Level up celebration!
-        playWinSound();
-        confetti({
-          particleCount: 80,
-          spread: 70,
-          origin: { y: 0.6 },
-          colors: ['#8b5cf6', '#ec4899', '#fbbf24'],
-        });
-        setNotifications((n) => [
-          {
-            id: `lvl-${Date.now()}`,
-            title: `Level Up! Level ${nextLevel}`,
-            message: `Congratulations! You unlocked level ${nextLevel} perks & status!`,
-            type: 'reward',
-            time: 'Just now',
-            read: false,
-          },
-          ...n,
-        ]);
-      }
-      return {
-        ...prev,
-        xp: nextXp,
-        level: nextLevel,
-      };
-    });
-  };
-
-  const buyVip = (tier: 'pro' | 'elite'): boolean => {
-    const cost = tier === 'elite' ? 250 : 100;
-    if (user.coins < cost) {
-      return false;
-    }
-    addCoins(-cost, `Upgraded to VIP ${tier.toUpperCase()}`, 'vip_purchase');
-    setUser((prev) => ({
-      ...prev,
-      vipTier: tier,
-      auraColor: tier === 'elite' ? '#FF6B9D' : '#FFD700',
-      auraType: tier === 'elite' ? 'sparkle' : 'glow',
-    }));
-    playWinSound();
-    confetti({
-      particleCount: 120,
-      spread: 90,
-      colors: tier === 'elite' ? ['#FF6B9D', '#9D4EDD', '#4D96FF'] : ['#FFD700', '#FFA500', '#FFC700'],
-    });
-    setNotifications((prev) => [
-      {
-        id: `vip-${Date.now()}`,
-        title: `VIP ${tier.toUpperCase()} Activated!`,
-        message: `Your account is now crowned VIP ${tier.toUpperCase()} with special auras & podium perks!`,
-        type: 'reward',
-        time: 'Just now',
-        read: false,
-      },
-      ...prev,
-    ]);
-    return true;
-  };
-
   const customizeAura = (auraType: User['auraType'], auraColor: string) => {
     setUser((prev) => ({ ...prev, auraType, auraColor }));
   };
 
-  const sendGiftToUser = (gift: Gift, receiverName: string): boolean => {
-    if (user.coins < gift.price) {
-      return false;
-    }
-    const success = addCoins(-gift.price, `Sent ${gift.name} to ${receiverName}`, 'gift_send');
-    if (!success) return false;
-    playNotificationSound();
-    confetti({
-      particleCount: 50,
-      spread: 60,
-      origin: { y: 0.7 },
-      colors: [gift.color, '#fbbf24', '#ffffff'],
-    });
-    setNotifications((prev) => [
-      {
-        id: `gift-${Date.now()}`,
-        title: `Gift Sent! ${gift.icon}`,
-        message: `You sent a ${gift.name} to ${receiverName}!`,
-        type: 'gift',
-        time: 'Just now',
-        read: false,
-      },
-      ...prev,
-    ]);
-    return true;
+  const claimDailySpin = (): number | null => {
+    const current = loadLocalProfile(user.id) ?? user;
+    const day = localSpinDay();
+    if (!spinsRemaining(current.dailySpin, day)) return null;
+
+    const prize = SPIN_PRIZES[Math.floor(Math.random() * SPIN_PRIZES.length)];
+    const nextUser = {
+      ...current,
+      coins: current.coins + prize,
+      dailySpin: { day, count: (current.dailySpin?.day === day ? current.dailySpin.count : 0) + 1 },
+    };
+    saveLocalProfile(nextUser);
+    setUser(nextUser);
+    setTransactions((previous) => [{
+      id: createId(),
+      userId: user.id,
+      amount: prize,
+      type: 'daily_spin',
+      description: 'Daily Lucky Spin reward',
+      createdAt: 'Just now',
+    }, ...previous]);
+    return prize;
   };
+
+  const buyMysteryBox = (boxId: string): ScratchPack | null => {
+    const current = loadLocalProfile(user.id) ?? user;
+    const pending = current.scratchPack;
+    if (pending && pending.revealed.length < pending.rewards.length) {
+      setUser(current);
+      return pending;
+    }
+
+    const box = MYSTERY_BOXES.find((entry) => entry.id === boxId);
+    if (!box || current.coins < box.price) return null;
+    const { collection, rewards } = openMysteryBox(box, current.collection ?? EMPTY_COLLECTION);
+    const scratchPack: ScratchPack = { id: createId(), boxName: box.name, rewards, revealed: [] };
+    const coinsWon = rewards.reduce((sum, reward) => reward.kind === 'coins' ? sum + reward.amount : sum, 0);
+    const nextUser = { ...current, coins: current.coins - box.price + coinsWon, collection, scratchPack };
+    saveLocalProfile(nextUser);
+    setUser(nextUser);
+
+    const purchase: CoinTransaction = {
+      id: scratchPack.id,
+      userId: user.id,
+      amount: -box.price,
+      type: 'box_purchase',
+      description: `Opened ${box.name}`,
+      createdAt: 'Just now',
+    };
+    const payout: CoinTransaction = {
+      ...purchase,
+      id: `${purchase.id}-reward`,
+      amount: coinsWon,
+      type: 'box_reward',
+      description: `Coins from ${box.name}`,
+    };
+    setTransactions((previous) => coinsWon ? [payout, purchase, ...previous] : [purchase, ...previous]);
+    return scratchPack;
+  };
+
+  function revealScratchCard(packId: string, index: number) {
+    const current = loadLocalProfile(user.id) ?? user;
+    const pack = current.scratchPack;
+    if (!pack || pack.id !== packId || !pack.rewards[index] || pack.revealed.includes(index)) return;
+    const nextUser = { ...current, scratchPack: { ...pack, revealed: [...pack.revealed, index] } };
+    saveLocalProfile(nextUser);
+    setUser(nextUser);
+  }
 
   const toggleMute = () => {
     const next = !soundEnabled;
@@ -244,10 +470,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return { roomId: available.id, roomName: available.roomName };
   };
 
-  const addFriend = (name: string): boolean => {
-    if (!name.trim()) return false;
+  const addFriend = (name: string, targetId?: string): boolean => {
+    const query = name.trim().replace(/^@/, '').toLowerCase();
+    if (!query || targetId === user.id || (targetId && (isInteractionBlocked(targetId) || friends.some(friend => friend.id === targetId)))) return false;
+    if (!targetId && [user.id, user.username, user.displayName, user.email].some(
+      (identifier) => identifier.toLowerCase() === query,
+    )) return false;
     const newFriend: Friend = {
-      id: `friend-${Date.now()}`,
+      id: targetId ?? `friend-${Date.now()}`,
       username: name.toLowerCase().replace(/\s+/g, '_'),
       displayName: name,
       photoUrl: '/public/avatars/default-2-corgi.png',
@@ -257,19 +487,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setFriends((prev) => [newFriend, ...prev]);
     playNotificationSound();
     // Notification for friend add
-    setNotifications((prev) => [
-      {
-        id: `fn-${Date.now()}`,
-        title: 'New Friend Added 🤝',
-        message: `${name} is now in your friend circle!`,
-        type: 'friend_add',
-        actorName: name,
-        actorPhoto: '/public/avatars/default-2-corgi.png',
-        time: 'Just now',
-        read: false,
-      },
-      ...prev,
-    ]);
+    addNotification({
+      id: `fn-${Date.now()}`,
+      title: 'New Friend Added 🤝',
+      message: `${name} is now in your friend circle!`,
+      type: 'friend_add',
+      actorName: name,
+      actorPhoto: '/public/avatars/default-2-corgi.png',
+      time: 'Just now',
+      read: false,
+    });
     return true;
   };
 
@@ -295,7 +522,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       createdAt: 'Just now',
     };
     setPosts((prev) => [newPost, ...prev]);
-    addXp(10);
     playWinSound();
   };
 
@@ -340,7 +566,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         return p;
       })
     );
-    addXp(2);
     playMessageSound();
 
     // Occasional simulated reply from other members on your comment
@@ -370,20 +595,38 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }, 2000);
   };
 
+  const getProfileStats = (targetId: string) => {
+    const likePrefix = `${PROFILE_LIKE_PREFIX}${encodeURIComponent(targetId)}:`;
+    const network = new Set((targetId === user.id ? friends : loadFriends(targetId)).map(friend => friend.id));
+    let likes = 0;
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(likePrefix)) likes += 1;
+      if (!key.startsWith(FRIEND_BOOK_PREFIX)) continue;
+      const owner = key.slice(FRIEND_BOOK_PREFIX.length);
+      const list = owner === user.id ? friends : loadFriends(owner);
+      if (list.some(friend => friend.id === targetId)) network.add(owner);
+    }
+    if (friends.some(friend => friend.id === targetId)) network.add(user.id);
+    network.delete(targetId);
+    return { likes, friends: network.size, liked: localStorage.getItem(likePrefix + encodeURIComponent(user.id)) !== null };
+  };
+
   const likeUserProfile = (targetUserId: string, targetName: string) => {
-    setNotifications((prev) => [
-      {
-        id: `like-${Date.now()}`,
-        title: 'Profile Liked! ❤️',
-        message: `${targetName} received your profile like!`,
-        type: 'profile_like',
-        actorName: targetName,
-        actorPhoto: '/public/avatars/default-3-alien.png',
-        time: 'Just now',
-        read: false,
-      },
-      ...prev,
-    ]);
+    if (targetUserId === user.id || isInteractionBlocked(targetUserId)) return;
+    const key = `${PROFILE_LIKE_PREFIX}${encodeURIComponent(targetUserId)}:${encodeURIComponent(user.id)}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, 'true');
+    refreshProfileStats(version => version + 1);
+    addNotification({
+      id: `like-${Date.now()}`,
+      title: 'Profile Liked! ❤️',
+      message: `${targetName} received your profile like!`,
+      type: 'profile_like',
+      actorName: targetName,
+      actorPhoto: '/public/avatars/default-3-alien.png',
+      time: 'Just now',
+      read: false,
+    });
     playNotificationSound();
   };
 
@@ -404,17 +647,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const post = posts.find((p) => p.id === postId);
     const authorName = post?.authorDisplayName || 'User';
 
-    setNotifications((prev) => [
-      {
-        id: `rep-${Date.now()}`,
-        title: 'Content Flagged for Moderation 🛡️',
-        message: `Your report on ${authorName}'s post ("${reason}") has been received. Our moderation team will review this within 24 hours.`,
-        type: 'system',
-        time: 'Just now',
-        read: false,
-      },
-      ...prev,
-    ]);
+    addNotification({
+      id: `rep-${Date.now()}`,
+      title: 'Content Flagged for Moderation 🛡️',
+      message: `Your report on ${authorName}'s post ("${reason}") has been received. Our moderation team will review this within 24 hours.`,
+      type: 'system',
+      time: 'Just now',
+      read: false,
+    });
 
     playNotificationSound();
   };
@@ -439,14 +679,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           return { success: false, error: 'Incorrect password. Please try again or use Forgot Password.' };
         }
         if (matched.user) {
-          setUser(matched.user);
-          localStorage.setItem('genc_user', JSON.stringify(matched.user));
+          setUser(loadLocalProfile(matched.user.id) ?? matched.user);
         }
       } else {
         // Fallback for default account or any test credentials
-        if (
-          trimmedId.toLowerCase() === 'alex' ||
-          trimmedId.toLowerCase() === 'user-me' ||
+        if (['alex', 'user-me'].includes(trimmedId.toLowerCase())) {
+          setUser(loadLocalProfile(INITIAL_USER.id) ?? INITIAL_USER);
+        } else if (
           trimmedId.toLowerCase() === user.username.toLowerCase() ||
           trimmedId.toLowerCase() === user.email.toLowerCase()
         ) {
@@ -458,6 +697,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
             id: `user-${Date.now()}`,
             username: trimmedId.toLowerCase().replace(/\s+/g, '_'),
             displayName: trimmedId,
+            welcomeTourPending: true,
             email: `${trimmedId.toLowerCase().replace(/\s+/g, '')}@genc.app`,
           };
           setUser(newUser);
@@ -495,6 +735,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       id: `user-${Date.now()}`,
       username: cleanUser.toLowerCase().replace(/\s+/g, '_'),
       displayName: cleanUser,
+      welcomeTourPending: true,
       email: cleanEmail,
       photoUrl: '/avatars/default-1-panda.png',
       bio: 'New explorer in GenC Vibez ✨',
@@ -533,6 +774,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
+    setPaidVip(null);
     localStorage.removeItem('genc_is_authenticated');
     setIsAuthenticated(false);
   };
@@ -565,10 +807,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     };
   };
 
+  const activeCollection = user.collection && expireCollection(user.collection);
+
   return (
     <AuthContext.Provider
       value={{
-        user,
+        user: { ...user, collection: activeCollection, vipTier: displayVipTier },
         favoriteRoomIds,
         notifications,
         friends,
@@ -576,12 +820,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         posts,
         soundEnabled,
         toggleFavorite,
+        giftCharmItem,
+        receivedCharmItems: loadCharmGifts().filter(gift => gift.recipientId === user.id
+          && activeCollection?.inlays.some(copy => copy.copyId === gift.id)),
         updateProfile,
         addCoins,
-        addXp,
-        buyVip,
         customizeAura,
-        sendGiftToUser,
+        showPaidVip,
+        claimDailySpin,
+        buyMysteryBox,
+        revealScratchCard,
         toggleMute,
         markNotificationsAsRead,
         autoJoin,
@@ -590,6 +838,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         createPost,
         likePost,
         commentOnPost,
+        blockedProfiles,
+        blockProfile,
+        unblockProfile,
+        isInteractionBlocked,
+        getProfileStats,
         likeUserProfile,
         reportPost,
         isAuthenticated,

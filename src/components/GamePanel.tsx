@@ -1,467 +1,318 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../contexts/AuthContext';
-import { playWinSound, playMessageSound } from '../utils/sound';
-import { Dices, Sparkles, Trophy, Coins, RotateCcw, AlertCircle, X, Users, HeartHandshake } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Coins, Dices, Trophy, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import DuelAvatar, { type DuelPlayer } from './DuelAvatar';
+import DuelChat from './DuelChat';
+import DuelPlayingCard, { DuelCardBack } from './DuelPlayingCard';
+import DiceSpotlight, { DICE_ROLL_MS } from './DiceSpotlight';
+import { useAuth } from '../contexts/AuthContext';
+import { playMessageSound, playWinSound } from '../utils/sound';
+
+export type ArenaGame = 'higher_card' | 'dice_roll';
+export type ArenaOutcome = 'player' | 'guest' | 'draw';
+type Phase = 'lobby' | 'countdown' | 'ready' | 'player' | 'handoff' | 'guest' | 'reveal' | 'result';
 
 interface GamePanelProps {
-  isOpen: boolean;
+  initialGame: ArenaGame;
   onClose: () => void;
-  roomId?: string;
-  initialGame?: 'higher_card' | 'dice_roll' | 'spin_wheel';
-  friendOpponent?: { id: string; name: string; photoUrl: string; username?: string } | null;
-  isFriendlyFreePlay?: boolean;
+  friendOpponent?: DuelPlayer | null;
+  fixedEntry?: number;
+  tournamentTitle?: string;
+  onTournamentResult?: (outcome: ArenaOutcome, first: number, second: number) => void;
 }
 
-type MiniGameTab = 'higher_card' | 'dice_roll' | 'spin_wheel';
+const GAMES = {
+  higher_card: { name: 'Higher Card Duel', label: 'Higher Card', rule: 'Pick one face-down card. Highest to lowest: A, K, Q, J, 10, 9, 8, 7, 6, 5, 4, 3, 2. Suits have equal value.', icon: '🂠' },
+  dice_roll: { name: 'Dice Arena', label: 'Dice Roll', rule: 'Each player rolls two dice. The higher total wins.', icon: '🎲' },
+} as const;
+const ENTRY_OPTIONS = [0, 10, 20, 50];
+const HAND_SIZE = 13;
 
-export default function GamePanel({
-  isOpen,
-  onClose,
-  roomId = 'room-world',
-  initialGame = 'higher_card',
-  friendOpponent,
-  isFriendlyFreePlay = false,
-}: GamePanelProps) {
-  const { user, addCoins, addXp } = useAuth();
-  const [activeGame, setActiveGame] = useState<MiniGameTab>(initialGame);
-  const [coinAmount, setCoinAmount] = useState<number>(isFriendlyFreePlay ? 0 : 10);
-  const [playing, setPlaying] = useState(false);
-  const [gameResult, setGameResult] = useState<{
-    won: boolean;
-    reward: number;
-    playerVal?: string | number;
-    houseVal?: string | number;
-    message: string;
-  } | null>(null);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+function dealCards() {
+  const deck = Array.from({ length: 52 }, (_, index) => index);
+  for (let index = 0; index < HAND_SIZE * 2; index += 1) {
+    const next = index + Math.floor(Math.random() * (deck.length - index));
+    [deck[index], deck[next]] = [deck[next], deck[index]];
+  }
+  return deck.slice(0, HAND_SIZE * 2);
+}
+
+function rollDice() {
+  return Array.from({ length: 2 }, () => 1 + Math.floor(Math.random() * 6));
+}
+
+function score(game: ArenaGame, choice: number[]) {
+  return game === 'higher_card' ? (choice[0] % 13) + 2 : choice.reduce((total, value) => total + value, 0);
+}
+
+export default function GamePanel({ initialGame, onClose, friendOpponent, fixedEntry, tournamentTitle, onTournamentResult }: GamePanelProps) {
+  const { user, addCoins } = useAuth();
+  const [game, setGame] = useState(initialGame);
+  const [phase, setPhase] = useState<Phase>('lobby');
+  const [count, setCount] = useState(3);
+  const [entry, setEntry] = useState(fixedEntry ?? 0);
+  const [entryLocked, setEntryLocked] = useState(fixedEntry !== undefined);
+  const [guestSeat, setGuestSeat] = useState(2);
+  const [guestCoins, setGuestCoins] = useState(Math.max(100, fixedEntry ?? 0));
+  const [cards, setCards] = useState<number[]>([]);
+  const [first, setFirst] = useState<number[]>([]);
+  const [second, setSecond] = useState<number[]>([]);
+  const [reward, setReward] = useState(0);
+  const [error, setError] = useState('');
+  const settled = useRef(false);
+  const nextReaction = useRef(0);
+  const [reaction, setReaction] = useState<{ id: number; emoji: string; sender: DuelPlayer }>();
+  const description = GAMES[game];
+  const guest = (guestSeat === 2 && friendOpponent?.name) || `Player ${guestSeat}`;
+  const player = { name: user.displayName, photoUrl: user.photoUrl };
+  const opponent = { name: guest, photoUrl: guestSeat === 2 ? friendOpponent?.photoUrl : undefined };
+  const firstScore = first.length ? score(game, first) : 0;
+  const secondScore = second.length ? score(game, second) : 0;
+  const outcome = firstScore === secondScore ? 'draw' : firstScore > secondScore ? 'player' : 'guest';
+
+  function start() {
+    if (entry > user.coins) {
+      setPhase('lobby');
+      setError('You don’t have enough coins for this round.');
+      return;
+    }
+    if (!tournamentTitle && entry > guestCoins) {
+      setError(`${guest} doesn’t have enough demo coins for this entry.`);
+      setPhase('lobby');
+      return;
+    }
+    setError('');
+    setCount(3);
+    setFirst([]);
+    setSecond([]);
+    setReward(0);
+    setCards(game === 'higher_card' ? dealCards() : []);
+    settled.current = false;
+    playMessageSound();
+    setPhase('countdown');
+  }
+
+  const reveal = useCallback((playerChoice: number[], guestChoice: number[]) => {
+    if (settled.current) return;
+    const playerPoints = score(game, playerChoice);
+    const opponentPoints = score(game, guestChoice);
+    const stake = entry;
+    const won = playerPoints > opponentPoints;
+    const draw = playerPoints === opponentPoints;
+    const pot = stake + stake;
+    const playerPayout = draw ? stake : won ? (pot || 5) : 0;
+    const guestPayout = draw ? stake : won ? 0 : pot;
+
+    if (!tournamentTitle) {
+      if (stake && !addCoins(-stake, description.name, 'game_bet')) {
+        setError('You don’t have enough coins to finish this round.');
+        setPhase('lobby');
+        return;
+      }
+      if (playerPayout) addCoins(playerPayout, `${description.name} ${draw ? 'entry returned' : 'payout'}`, draw ? 'game_refund' : 'game_win');
+      setGuestCoins((coins) => coins - stake + guestPayout);
+      setReward(won || draw ? playerPayout : guestPayout);
+    }
+
+    settled.current = true;
+    setFirst(playerChoice);
+    setSecond(guestChoice);
+    setPhase('reveal');
+  }, [addCoins, description, entry, game, tournamentTitle]);
 
   useEffect(() => {
-    if (initialGame) {
-      setActiveGame(initialGame);
-      setGameResult(null);
+    if (phase === 'countdown') {
+      const timer = window.setTimeout(() => {
+        if (count > 1) setCount(count - 1);
+        else setPhase('ready');
+      }, 1000);
+      return () => window.clearTimeout(timer);
     }
-  }, [initialGame, isOpen]);
-
-  const REAL_PLAYERS = [
-    { id: 'user-maya', name: 'Maya Phoenix', username: 'maya_p', photoUrl: '/public/avatars/default-3-alien.png', level: 6, vipTier: 'elite' },
-    { id: 'user-leo', name: 'Leo Vance', username: 'leo_v', photoUrl: '/public/avatars/default-1-panda.png', level: 5, vipTier: 'pro' },
-    { id: 'user-kai', name: 'Kai Chen', username: 'kaichen', photoUrl: '/public/avatars/default-2-corgi.png', level: 4, vipTier: null },
-    { id: 'user-chloe', name: 'Chloe Rivera', username: 'chloer', photoUrl: '/public/avatars/default-3-alien.png', level: 5, vipTier: 'elite' },
-    { id: 'user-jordan', name: 'Jordan Taylor', username: 'jordant', photoUrl: '/public/avatars/default-2-corgi.png', level: 3, vipTier: null },
-  ];
-
-  const [matchedRealPlayer] = useState(() => {
-    return REAL_PLAYERS[Math.floor(Math.random() * REAL_PLAYERS.length)];
-  });
-
-  const activeOpponent = friendOpponent || matchedRealPlayer;
-  const opponentName = activeOpponent.name;
-  const opponentPhoto = activeOpponent.photoUrl;
-
-  const cardNames: Record<number, string> = {
-    11: 'Jack',
-    12: 'Queen',
-    13: 'King',
-    14: 'Ace',
-  };
-
-  const getCardDisplay = (val: number) => {
-    return cardNames[val] || String(val);
-  };
-
-  const handlePlayHigherCard = () => {
-    setErrorMsg(null);
-    if (coinAmount > 0 && user.coins < coinAmount) {
-      setErrorMsg(`Not enough coins! You have ${user.coins} coins.`);
-      return;
-    }
-
-    if (coinAmount > 0) {
-      const deducted = addCoins(-coinAmount, `Friendly Higher Card match`, 'game_bet');
-      if (!deducted) return;
-    }
-
-    setPlaying(true);
-    setGameResult(null);
-    playMessageSound();
-
-    setTimeout(() => {
-      // Draw cards between 2 and 14
-      const playerCard = Math.floor(Math.random() * 13) + 2;
-      const houseCard = Math.floor(Math.random() * 13) + 2;
-
-      let won = false;
-      let reward = 0;
-      let message = '';
-
-      if (playerCard > houseCard) {
-        won = true;
-        reward = coinAmount > 0 ? Math.floor(coinAmount * 2.2) : 5;
-        if (reward > 0) {
-          addCoins(reward, `Won Friendly Higher Card (${getCardDisplay(playerCard)} vs ${getCardDisplay(houseCard)})`, 'game_win');
+    if (phase === 'ready' || phase === 'reveal') {
+      const delay = phase === 'ready' ? 750 : game === 'dice_roll' ? DICE_ROLL_MS : 1200;
+      const timer = window.setTimeout(() => {
+        if (phase === 'ready') {
+          if (game === 'dice_roll') reveal(rollDice(), rollDice());
+          else setPhase('player');
+          return;
         }
-        addXp(15);
-        playWinSound();
-        confetti({ particleCount: 60, spread: 60 });
-        message = `Victory! Your ${getCardDisplay(playerCard)} beat ${opponentName}'s ${getCardDisplay(houseCard)}!`;
-      } else if (playerCard === houseCard) {
-        // Push
-        reward = coinAmount;
-        if (reward > 0) {
-          addCoins(reward, `Friendly Draw — coins returned`, 'game_win');
-        }
-        message = `Friendly Draw! Both drew ${getCardDisplay(playerCard)}. Coins returned.`;
-      } else {
-        won = false;
-        message = `${opponentName} won with ${getCardDisplay(houseCard)} against your ${getCardDisplay(playerCard)}. Good friendly match!`;
-      }
-
-      setGameResult({
-        won,
-        reward,
-        playerVal: getCardDisplay(playerCard),
-        houseVal: getCardDisplay(houseCard),
-        message,
-      });
-      setPlaying(false);
-    }, 800);
-  };
-
-  const handlePlayDiceRoll = () => {
-    setErrorMsg(null);
-    if (coinAmount > 0 && user.coins < coinAmount) {
-      setErrorMsg(`Not enough coins! You have ${user.coins} coins.`);
-      return;
-    }
-
-    if (coinAmount > 0) {
-      const deducted = addCoins(-coinAmount, `Friendly Dice Roll match`, 'game_bet');
-      if (!deducted) return;
-    }
-
-    setPlaying(true);
-    setGameResult(null);
-    playMessageSound();
-
-    setTimeout(() => {
-      const p1 = Math.floor(Math.random() * 6) + 1;
-      const p2 = Math.floor(Math.random() * 6) + 1;
-      const playerTotal = p1 + p2;
-
-      const h1 = Math.floor(Math.random() * 6) + 1;
-      const h2 = Math.floor(Math.random() * 6) + 1;
-      const houseTotal = h1 + h2;
-
-      let won = false;
-      let reward = 0;
-      let message = '';
-
-      if (playerTotal > houseTotal) {
-        won = true;
-        reward = coinAmount > 0 ? Math.floor(coinAmount * 2.1) : 5;
-        if (reward > 0) {
-          addCoins(reward, `Won Friendly Dice Roll (${playerTotal} vs ${houseTotal})`, 'game_win');
-        }
-        addXp(12);
-        playWinSound();
-        confetti({ particleCount: 50, spread: 60 });
-        message = `Winner! Rolled [${p1}, ${p2}] (${playerTotal}) vs ${opponentName}'s [${h1}, ${h2}] (${houseTotal})!`;
-      } else if (playerTotal === houseTotal) {
-        reward = coinAmount;
-        if (reward > 0) {
-          addCoins(reward, `Friendly Draw — coins returned`, 'game_win');
-        }
-        message = `Draw! Both rolled ${playerTotal}. Coins returned.`;
-      } else {
-        won = false;
-        message = `${opponentName} won with [${h1}, ${h2}] (${houseTotal}) against your [${p1}, ${p2}] (${playerTotal}). Great match!`;
-      }
-
-      setGameResult({
-        won,
-        reward,
-        playerVal: `${p1}+${p2} = ${playerTotal}`,
-        houseVal: `${h1}+${h2} = ${houseTotal}`,
-        message,
-      });
-      setPlaying(false);
-    }, 800);
-  };
-
-  const handleSpinWheel = () => {
-    setErrorMsg(null);
-    const spinCost = 10;
-    if (user.coins < spinCost) {
-      setErrorMsg(`Spin costs 10 coins. You have ${user.coins} coins.`);
-      return;
-    }
-
-    const deducted = addCoins(-spinCost, `Lucky Spin Wheel Game`, 'game_bet');
-    if (!deducted) return;
-
-    setPlaying(true);
-    setGameResult(null);
-    playMessageSound();
-
-    setTimeout(() => {
-      // Possible rewards: 0, 5, 10, 20, 50, 100
-      const outcomes = [0, 5, 10, 15, 20, 25, 50, 100];
-      const prize = outcomes[Math.floor(Math.random() * outcomes.length)];
-      const won = prize > spinCost;
-
-      if (prize > 0) {
-        addCoins(prize, `Spin Wheel Prize: ${prize} coins`, 'game_win');
-        if (won) {
+        setPhase('result');
+        if (outcome === 'player') {
           playWinSound();
-          confetti({ particleCount: 80, spread: 70 });
+          if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) confetti({ particleCount: 65, spread: 60 });
         }
-      }
+      }, delay);
+      return () => window.clearTimeout(timer);
+    }
+  }, [count, game, outcome, phase, reveal]);
 
-      setGameResult({
-        won,
-        reward: prize,
-        playerVal: `Prize: ${prize} coins`,
-        message: prize >= spinCost ? `Jackpot! Won ${prize} coins!` : `Landed on ${prize} coins! Better luck next spin.`,
-      });
-      setPlaying(false);
-    }, 1000);
-  };
+  function lockChoice(card: number) {
+    if (phase !== 'player' && phase !== 'guest') return;
+    const choice = [card];
+    if (phase === 'player') {
+      setFirst(choice);
+      setPhase('handoff');
+    } else {
+      reveal(first, choice);
+    }
+  }
+
+  const title = tournamentTitle || description.name;
+  const reusable = phase === 'lobby' || phase === 'result';
+
+  function configureNextRound(newOpponent: boolean) {
+    if (newOpponent) {
+      setGuestSeat((seat) => seat + 1);
+      setGuestCoins(100);
+    }
+    setReaction(undefined);
+    setEntry(0);
+    setEntryLocked(false);
+    setError('');
+    setPhase('lobby');
+  }
+
+  function handleClose() {
+    if (tournamentTitle && phase === 'result' && outcome !== 'draw') {
+      onTournamentResult?.(outcome, firstScore, secondScore);
+    }
+    onClose();
+  }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
-      <div className="bg-[#120e24] border border-white/10 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col">
-        {/* Header */}
-        <div className="p-4 border-b border-white/10 flex items-center justify-between bg-gradient-to-r from-purple-900/40 via-indigo-900/30 to-pink-900/30">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-purple-500/20 text-purple-300 border border-purple-500/30">
-              {friendOpponent ? <HeartHandshake className="w-5 h-5 text-pink-400" /> : <Dices className="w-5 h-5 text-amber-400" />}
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-extrabold text-base text-white">
-                  1v1 Match vs {opponentName}
-                </h3>
-                <span className="text-[9px] uppercase font-black px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
-                  {friendOpponent ? 'Friend' : 'Real Player'}
+    <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-[#050310]/85 p-3 backdrop-blur-md sm:p-5">
+      <section role="dialog" aria-modal="true" aria-label={title} className={`w-full overflow-hidden rounded-3xl border text-white ${game === 'higher_card' ? 'max-w-5xl border-emerald-200/25 bg-[#091916] shadow-[0_0_75px_#20b98135]' : 'max-w-xl border-violet-300/25 bg-[#120d25] shadow-[0_0_75px_#713cdd55]'}`}>
+        <header className={`flex items-center justify-between gap-3 border-b border-white/10 bg-gradient-to-r p-5 ${game === 'higher_card' ? 'from-[#0c3327] via-[#123d31] to-[#091916]' : 'from-indigo-950 via-violet-950 to-fuchsia-950'}`}>
+          <div>
+            <p className="flex items-center gap-1.5 text-xs font-semibold text-violet-200"><Dices size={15} aria-hidden="true" /> Local two-player arena</p>
+            <h2 className={`mt-1 ${game === 'higher_card' ? 'duel-display-font text-3xl font-black text-[#fff3cd] sm:text-4xl' : 'text-xl font-black sm:text-2xl'}`}>{title}</h2>
+          </div>
+          <button type="button" onClick={handleClose} disabled={phase === 'reveal'} aria-label="Close arena" className="rounded-lg p-2 text-violet-200 hover:bg-white/10 disabled:opacity-40"><X size={20} /></button>
+        </header>
+        {!tournamentTitle && (
+          <nav aria-label="Arena games" className="grid grid-cols-2 gap-2 border-b border-white/10 p-3">
+            {(Object.keys(GAMES) as ArenaGame[]).map((id) => (
+              <button type="button" key={id} aria-pressed={game === id} disabled={!reusable}
+                onClick={() => { setGame(id); setError(''); setPhase('lobby'); }}
+                className={`rounded-xl px-2 py-2 text-xs font-bold disabled:opacity-60 ${id === game ? 'bg-violet-600 text-white' : 'bg-white/5 text-violet-200'}`}>
+                {GAMES[id].label}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className={`grid items-start gap-4 p-4 sm:p-5 ${game === 'higher_card' ? 'lg:grid-cols-[minmax(0,1fr)_17rem]' : ''}`}>
+          <div className="min-w-0 space-y-4">
+            {game === 'higher_card' ? (
+              <div className="duel-seats flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-2 font-semibold text-emerald-50">
+                  <DuelAvatar player={player} className="h-11 w-11 text-xs" /><span className="truncate">You</span>
+                </span>
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full border border-amber-200/45 bg-amber-100/10 font-serif text-sm font-bold text-amber-100">VS</span>
+                <span className="flex min-w-0 items-center gap-2 font-semibold text-emerald-50">
+                  <span className="truncate">{guest}</span><DuelAvatar player={opponent} className="h-11 w-11 text-xs" />
                 </span>
               </div>
-              <p className="text-xs text-zinc-400">
-                Playing 1v1 match against real player @{('username' in activeOpponent && activeOpponent.username) || opponentName.toLowerCase().replace(/\s+/g, '_')}!
-              </p>
-            </div>
-          </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        {/* Friend Match Banner if active */}
-        {friendOpponent && (
-          <div className="px-4 py-2.5 bg-pink-950/40 border-b border-pink-500/20 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="text-xs font-bold text-pink-200">
-                Live 1v1 Friendly Room with @{friendOpponent.name}
-              </span>
-            </div>
-            <span className="text-[10px] text-zinc-400 font-semibold">Casual Friendly Mode</span>
-          </div>
-        )}
-
-        {/* Game Navigation Tabs */}
-        <div className="p-3 border-b border-white/5 flex gap-2 bg-zinc-950/40">
-          <button
-            onClick={() => {
-              setActiveGame('higher_card');
-              setGameResult(null);
-            }}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-              activeGame === 'higher_card'
-                ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                : 'bg-zinc-900/80 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <span>🃏 Higher Card</span>
-          </button>
-          <button
-            onClick={() => {
-              setActiveGame('dice_roll');
-              setGameResult(null);
-            }}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-              activeGame === 'dice_roll'
-                ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                : 'bg-zinc-900/80 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <span>🎲 Dice Roll</span>
-          </button>
-          <button
-            onClick={() => {
-              setActiveGame('spin_wheel');
-              setGameResult(null);
-            }}
-            className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 ${
-              activeGame === 'spin_wheel'
-                ? 'bg-purple-600 text-white shadow-md shadow-purple-600/30'
-                : 'bg-zinc-900/80 text-zinc-400 hover:text-zinc-200'
-            }`}
-          >
-            <span>🎡 Lucky Spin</span>
-          </button>
-        </div>
-
-        {/* Game Body */}
-        <div className="p-5 space-y-5">
-          {errorMsg && (
-            <div className="p-3 rounded-xl bg-red-500/20 border border-red-500/40 text-red-200 text-xs font-semibold flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-              <span>{errorMsg}</span>
-            </div>
-          )}
-
-          {/* Versus Header */}
-          <div className="flex items-center justify-center gap-6 py-1">
-            <div className="flex flex-col items-center">
-              <div className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-900 p-0.5 ring-2 ring-purple-500/70 shadow-lg">
-                <img src={user.photoUrl} alt="You" className="w-full h-full object-cover rounded-[10px]" />
-              </div>
-              <span className="text-[11px] font-bold text-white mt-1">You</span>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <span className="text-xs font-black px-2 py-0.5 rounded-full bg-pink-500/20 text-pink-300 border border-pink-500/30">
-                VS
-              </span>
-              <span className="text-[9px] text-zinc-500 font-semibold mt-1">Friendly Round</span>
-            </div>
-
-            <div className="flex flex-col items-center">
-              <div className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-900 p-0.5 ring-2 ring-amber-500/70 shadow-lg">
-                <img src={opponentPhoto} alt={opponentName} className="w-full h-full object-cover rounded-[10px]" />
-              </div>
-              <span className="text-[11px] font-bold text-white mt-1 truncate max-w-[90px]">
-                {opponentName}
-              </span>
-              <span className="text-[8px] font-extrabold uppercase px-1 py-0.2 rounded bg-emerald-500/20 text-emerald-300">
-                {friendOpponent ? 'Friend' : 'Real Player'}
-              </span>
-            </div>
-          </div>
-
-          {/* Coin Entry Level Selector (for Higher card and Dice) */}
-          {activeGame !== 'spin_wheel' && (
-            <div className="flex items-center justify-between p-3 rounded-xl bg-zinc-900/90 border border-white/5">
-              <span className="text-xs text-zinc-400 font-semibold">Coins Entry</span>
-              <div className="flex items-center gap-2">
-                {[0, 10, 25, 50].map((amt) => (
-                  <button
-                    key={amt}
-                    onClick={() => setCoinAmount(amt)}
-                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold flex items-center gap-1 transition-all ${
-                      coinAmount === amt
-                        ? 'bg-amber-400 text-zinc-950 shadow-md shadow-amber-400/20 scale-105'
-                        : 'bg-zinc-800 text-zinc-300 hover:bg-zinc-700'
-                    }`}
-                  >
-                    {amt === 0 ? (
-                      <span>Free</span>
-                    ) : (
-                      <>
-                        <Coins className="w-3.5 h-3.5 fill-current" />
-                        <span>{amt}</span>
-                      </>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Arena Display */}
-          <div className="p-6 rounded-2xl bg-zinc-950/80 border border-purple-500/20 text-center flex flex-col items-center justify-center min-h-[170px] relative overflow-hidden">
-            {playing ? (
-              <div className="space-y-3">
-                <div className="w-12 h-12 rounded-full border-4 border-purple-500 border-t-transparent animate-spin mx-auto" />
-                <p className="text-xs text-purple-300 font-bold animate-pulse">
-                  {activeGame === 'higher_card'
-                    ? `Dealing cards between you and ${opponentName}...`
-                    : activeGame === 'dice_roll'
-                    ? `Rolling dice across the friendly table...`
-                    : 'Spinning the lucky wheel...'}
-                </p>
-              </div>
-            ) : gameResult ? (
-              <div className="space-y-2 animate-fadeIn">
-                <div className="text-3xl sm:text-4xl">
-                  {gameResult.won ? '🎉 🏆' : '🎲 🃏'}
-                </div>
-                <h4
-                  className={`font-black text-lg ${
-                    gameResult.won ? 'text-amber-400' : 'text-zinc-300'
-                  }`}
-                >
-                  {gameResult.message}
-                </h4>
-                {gameResult.reward > 0 && (
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/20 border border-amber-400/40 text-amber-300 font-extrabold text-sm">
-                    <Coins className="w-4 h-4 fill-amber-400" />
-                    <span>+{gameResult.reward} Coins earned!</span>
-                  </div>
-                )}
-              </div>
             ) : (
-              <div className="space-y-2">
-                <div className="text-4xl">
-                  {activeGame === 'higher_card' ? '🂠' : activeGame === 'dice_roll' ? '🎲' : '🎡'}
-                </div>
-                <h4 className="font-extrabold text-base text-white">
-                  {activeGame === 'higher_card'
-                    ? 'Higher Card Friendly Duel'
-                    : activeGame === 'dice_roll'
-                    ? '2-Dice Friendly Roll'
-                    : 'Lucky Wheel of Fortune'}
-                </h4>
-                <p className="text-xs text-zinc-400 max-w-xs mx-auto">
-                  {activeGame === 'higher_card'
-                    ? `Draw a card higher than ${opponentName} to win 2.2x pot rewards!`
-                    : activeGame === 'dice_roll'
-                    ? `Roll higher sum than ${opponentName} to win 2.1x coins!`
-                    : 'Spin to win up to 100 coins instantly.'}
-                </p>
+              <div className="flex items-center justify-between gap-3 text-sm font-semibold text-violet-100">
+                <span>You</span><span className="rounded-full border border-fuchsia-300/25 px-3 py-1 text-xs text-fuchsia-200">VS</span><span>{guest}</span>
               </div>
             )}
+            <div className={`grid min-h-52 gap-4 place-items-center rounded-2xl border p-4 text-center ${game === 'higher_card' ? 'duel-felt relative border-emerald-100/30' : 'border-violet-300/20 bg-[radial-gradient(ellipse_at_center,#342165,#120a25_75%)]'}`}>
+              {game === 'higher_card' && reaction && (
+                <div key={reaction.id} className="duel-reaction-popup" aria-hidden="true">
+                  <DuelAvatar player={reaction.sender} className="h-8 w-8 text-[10px]" />
+                  <span className="text-2xl">{reaction.emoji}</span>
+                </div>
+              )}
+              {phase === 'lobby' && (
+                <div className="space-y-3">
+                  <div aria-hidden="true" className="text-5xl">{description.icon}</div>
+                  <p className="text-sm text-violet-100">{description.rule}</p>
+                  <p className="text-xs text-violet-200">{game === 'dice_roll' ? 'Watch each die land in the spotlight. Both totals appear after the last roll.' : 'Pass the device after each turn. Choices stay hidden until both are locked.'}</p>
+                  {!tournamentTitle && <fieldset className="flex flex-wrap justify-center gap-2">
+                    <legend className="mb-2 text-xs font-semibold text-violet-200">Coin entry per player</legend>
+                    {(entryLocked ? [entry] : ENTRY_OPTIONS).map((amount) => <button type="button" key={amount} disabled={entryLocked} aria-pressed={entry === amount} onClick={() => setEntry(amount)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-bold ${entry === amount ? 'bg-amber-200 text-amber-950' : 'bg-white/10 text-white'}`}>{amount ? `Play with ${amount} coins` : 'Play free'}</button>)}
+                    <p className="basis-full text-xs text-violet-100">
+                      {entry ? `${entry} + ${entry} = ${entry + entry} coins to the winner` : 'No entry fee'}
+                    </p>
+                    <p className="basis-full text-xs text-violet-200">{guest} has {guestCoins} demo coins at this table.</p>
+                  </fieldset>}
+                </div>
+              )}
+              {(phase === 'countdown' || phase === 'ready') && (
+                <div role="status" className="space-y-2">
+                  <p className="text-sm font-semibold text-violet-200">{phase === 'countdown' ? 'Game starts in' : game === 'dice_roll' ? 'The dice roll one at a time' : 'Your turn is first'}</p>
+                  <p key={phase === 'ready' ? 'ready' : count} className="text-5xl font-black text-amber-200 motion-safe:animate-fadeIn">{phase === 'ready' ? 'Ready!' : count}</p>
+                </div>
+              )}
+              {(phase === 'player' || phase === 'guest') && (
+                <div className="w-full space-y-3">
+                  <h3 className="duel-display-font text-2xl font-bold text-amber-50">{phase === 'player' ? 'Your turn' : `${guest}’s turn`}</h3>
+                  <p className="text-xs font-medium text-emerald-100">Pick 1 of 13 cards</p>
+                  <div role="group" aria-label="Face-down cards" className="mx-auto grid max-w-lg grid-cols-5 justify-center gap-2 sm:grid-cols-7">
+                    {cards.slice(phase === 'player' ? 0 : HAND_SIZE, phase === 'player' ? HAND_SIZE : HAND_SIZE * 2).map((card, index) => (
+                      <button key={card} type="button" aria-label={`Pick card ${index + 1}`} onClick={() => lockChoice(card)}
+                        className="duel-card-choice aspect-[5/7] w-full rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-200">
+                        <DuelCardBack />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {phase === 'handoff' && (
+                <div className="space-y-3">
+                  <p className="font-black text-emerald-200">Your choice is locked</p>
+                  <p className="text-sm text-violet-100">Pass the device to {guest}.</p>
+                  <button type="button" onClick={() => setPhase('guest')} className="rounded-xl bg-violet-200 px-4 py-2 text-sm font-bold text-violet-950">{guest} is ready</button>
+                </div>
+              )}
+              {game === 'dice_roll' && (phase === 'reveal' || phase === 'result') && (
+                <DiceSpotlight first={first} second={second} opponent={guest} rolling={phase === 'reveal'} />
+              )}
+              {game === 'higher_card' && (phase === 'reveal' || phase === 'result') && (
+                <div className="w-full space-y-3">
+                  <div className="mx-auto grid max-w-xs grid-cols-2 gap-4">
+                    {[{ name: 'You', card: first[0] }, { name: guest, card: second[0] }].map(({ name, card }, index) => (
+                      <div key={index} className="grid justify-items-center gap-2 rounded-xl border border-emerald-100/20 bg-black/20 p-3">
+                        <p className="text-xs font-semibold text-emerald-50">{name}</p>
+                        <DuelPlayingCard value={card} revealing={phase === 'reveal'} />
+                      </div>
+                    ))}
+                  </div>
+                  {phase === 'reveal' && <p role="status" className="text-sm font-bold text-emerald-100">Both choices locked. Revealing…</p>}
+                </div>
+              )}
+              {phase === 'result' && <div className="w-full space-y-4 motion-safe:animate-fadeIn" role="status">
+                <h3 className="flex items-center justify-center gap-2 text-lg font-black text-amber-200">
+                  <Trophy size={18} aria-hidden="true" /> {outcome === 'draw' ? 'Draw' : outcome === 'player' ? 'You win!' : `${guest} wins!`}
+                </h3>
+                {reward > 0 && <p className="flex items-center justify-center gap-1.5 text-sm font-bold text-amber-200"><Coins size={15} aria-hidden="true" />{outcome === 'draw' ? `${reward} coins returned to each player` : outcome === 'guest' ? `${guest} takes ${reward} coins` : `+${reward} coins`}</p>}
+              </div>}
+            </div>
+            {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+            {phase === 'result' && !tournamentTitle ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button type="button" onClick={() => configureNextRound(false)}
+                  className="rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-700 px-4 py-3 text-sm font-black text-white hover:brightness-110">
+                  Play again with {guest}
+                </button>
+                <button type="button" onClick={() => configureNextRound(true)}
+                  className="rounded-xl border border-violet-300/40 bg-violet-300/10 px-4 py-3 text-sm font-black text-violet-100 hover:bg-violet-300/20">
+                  New game
+                </button>
+              </div>
+            ) : reusable && (
+              <button type="button" onClick={phase === 'result' && outcome !== 'draw' ? handleClose : start}
+                className="w-full rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-700 px-4 py-3 text-sm font-black text-white hover:brightness-110">
+                {phase === 'lobby' ? (game === 'dice_roll' ? 'Play Dice' : 'Start round') : outcome === 'draw' ? 'Replay final' : 'Return to bracket'}
+              </button>
+            )}
           </div>
-
-          {/* Action Button */}
-          <button
-            disabled={playing}
-            onClick={
-              activeGame === 'higher_card'
-                ? handlePlayHigherCard
-                : activeGame === 'dice_roll'
-                ? handlePlayDiceRoll
-                : handleSpinWheel
-            }
-            className="w-full py-3 rounded-xl bg-gradient-to-r from-purple-600 via-pink-600 to-amber-500 hover:brightness-110 active:scale-98 text-white font-black text-sm tracking-wide shadow-lg shadow-purple-600/30 transition-all flex items-center justify-center gap-2"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>
-              {playing
-                ? 'Playing...'
-                : activeGame === 'spin_wheel'
-                ? 'Spin (10 Coins)'
-                : coinAmount === 0
-                ? 'Play Free Friendly Round'
-                : `Play Friendly Round (${coinAmount} Coins)`}
-            </span>
-          </button>
+          {game === 'higher_card' && <DuelChat key={guestSeat} player={player} opponent={opponent}
+            onReaction={(emoji, sender) => setReaction({ id: nextReaction.current++, emoji, sender })} />}
         </div>
-      </div>
+      </section>
     </div>
   );
 }

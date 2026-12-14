@@ -37,6 +37,7 @@ export default function NotificationsModal({ isOpen, onClose }: NotificationsMod
               <span>Mark all read</span>
             </button>
             <button
+              aria-label="Close notifications"
               onClick={onClose}
               className="p-1 rounded-lg text-zinc-400 hover:text-white transition-colors"
             >

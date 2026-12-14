@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Friend } from '../types';
-import { Users, UserPlus, MessageSquare, Gift, Crown, Diamond, Search, Check, Send } from 'lucide-react';
+import { Users, UserPlus, MessageSquare, Crown, Diamond, Search, Check, Send } from 'lucide-react';
 import ProfilePopupModal from '../components/ProfilePopupModal';
-import GiftModal from '../components/GiftModal';
 import { playMessageSound } from '../utils/sound';
 
 interface FriendsViewProps {
@@ -15,8 +14,7 @@ export default function FriendsView({ initialDmUser }: FriendsViewProps) {
   const [newFriendName, setNewFriendName] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedUser, setSelectedUser] = useState<any>(null);
-  const [giftingUser, setGiftingUser] = useState<any>(null);
-  const [activeDm, setActiveDm] = useState<{ id: string; name: string } | null>(initialDmUser || null);
+  const [activeDm, setActiveDm] = useState<{ id: string; name: string } | null>(initialDmUser?.id === user.id ? null : initialDmUser ?? null);
   const [dmText, setDmText] = useState('');
   const [dmHistory, setDmHistory] = useState<{ sender: 'me' | 'them'; text: string; time: string }[]>([
     { sender: 'them', text: 'Hey Alex! Ready for the next game tournament?', time: '10:15 AM' },
@@ -24,8 +22,10 @@ export default function FriendsView({ initialDmUser }: FriendsViewProps) {
   ]);
 
   const filteredFriends = friends.filter((f) =>
-    f.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    f.username.toLowerCase().includes(searchQuery.toLowerCase())
+    f.id !== user.id && (
+      f.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      f.username.toLowerCase().includes(searchQuery.toLowerCase())
+    )
   );
 
   const handleAddFriend = (e: React.FormEvent) => {
@@ -108,13 +108,7 @@ export default function FriendsView({ initialDmUser }: FriendsViewProps) {
                 className="relative cursor-pointer"
               >
                 <div
-                  className={`w-14 h-14 rounded-2xl p-0.5 overflow-hidden ${
-                    friend.vipTier === 'elite'
-                      ? 'bg-gradient-to-tr from-pink-500 to-purple-500'
-                      : friend.vipTier === 'pro'
-                      ? 'bg-gradient-to-tr from-amber-400 to-yellow-300'
-                      : 'bg-zinc-800 border border-white/10'
-                  }`}
+                  className="size-14 overflow-hidden rounded-2xl bg-zinc-800"
                 >
                   <img src={friend.photoUrl} alt={friend.displayName} className="w-full h-full object-cover rounded-xl" />
                 </div>
@@ -129,14 +123,8 @@ export default function FriendsView({ initialDmUser }: FriendsViewProps) {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <h4 className="font-extrabold text-sm text-white truncate">{friend.displayName}</h4>
-                  {friend.vipTier && (
-                    <span className="text-[9px] uppercase font-black px-1.5 py-0.2 rounded bg-amber-400/20 text-amber-300">
-                      {friend.vipTier}
-                    </span>
-                  )}
                 </div>
                 <p className="text-[11px] text-zinc-400">@{friend.username}</p>
-                <div className="mt-1 text-[10px] font-semibold text-purple-300">Level {friend.level}</div>
               </div>
             </div>
 
@@ -150,20 +138,13 @@ export default function FriendsView({ initialDmUser }: FriendsViewProps) {
                 <span>Message</span>
               </button>
 
-              <button
-                onClick={() => setGiftingUser(friend)}
-                className="p-1.5 rounded-xl bg-pink-500/20 hover:bg-pink-500/30 text-pink-300 border border-pink-500/30 transition-colors"
-                title="Send Gift"
-              >
-                <Gift className="w-4 h-4" />
-              </button>
             </div>
           </div>
         ))}
       </div>
 
       {/* Direct Message Overlay / Sheet */}
-      {activeDm && (
+      {activeDm && activeDm.id !== user.id && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
           <div className="bg-[#120e24] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col h-[480px]">
             {/* DM Header */}
@@ -238,15 +219,9 @@ export default function FriendsView({ initialDmUser }: FriendsViewProps) {
         isOpen={!!selectedUser}
         onClose={() => setSelectedUser(null)}
         targetUser={selectedUser}
+        onOpenDm={setActiveDm}
       />
 
-      {giftingUser && (
-        <GiftModal
-          isOpen={!!giftingUser}
-          onClose={() => setGiftingUser(null)}
-          targetUser={{ id: giftingUser.id, name: giftingUser.displayName, photoUrl: giftingUser.photoUrl }}
-        />
-      )}
     </div>
   );
 }

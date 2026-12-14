@@ -314,7 +314,7 @@ export default function LeaderboardScreen() {
 
               <Text style={s.footerNote}>
                 {activeTab === 'points'
-                  ? 'Win games to earn points · 10 for win, 5 for runner-up'
+                  ? 'Games: 10 points for a win, 5 for runner-up. Tournaments: 30, 20, and 10 for first, second, and third.'
                   : 'Top spenders across the platform'}
               </Text>
             </>

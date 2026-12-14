@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500">
+  <defs>
+    <linearGradient id="cover" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#20164d"/>
+      <stop offset=".55" stop-color="#493185"/>
+      <stop offset="1" stop-color="#714d83"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="500" fill="url(#cover)"/>
+  <g fill="none" stroke="#dbbfff" stroke-opacity=".28" stroke-width="2">
+    <circle cx="105" cy="409" r="194"/>
+    <circle cx="105" cy="409" r="228"/>
+    <circle cx="1095" cy="90" r="167"/>
+    <circle cx="1095" cy="90" r="205"/>
+  </g>
+  <g fill="#ffdaab">
+    <path d="M224 164l6 16 16 6-16 6-6 16-6-16-16-6 16-6z"/>
+    <path d="M972 273l5 13 13 5-13 5-5 13-5-13-13-5 13-5z"/>
+  </g>
+  <g text-anchor="middle" font-family="system-ui, sans-serif">
+    <text x="600" y="241" fill="#fff8ff" font-size="62" font-weight="750">New to GenC Vibez</text>
+    <text x="600" y="298" fill="#ffdeb5" font-size="38" font-weight="550">Hope to have fun!</text>
+  </g>
+</svg>

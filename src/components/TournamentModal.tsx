@@ -3,8 +3,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { INITIAL_TOURNAMENTS } from '../utils/storage';
 import { Tournament, TournamentMatch } from '../types';
 import { Trophy, Crown, Swords, Coins, X, Play, Sparkles, CheckCircle2 } from 'lucide-react';
-import { playWinSound, playMessageSound } from '../utils/sound';
-import confetti from 'canvas-confetti';
+import GamePanel, { type ArenaOutcome } from './GamePanel';
 
 interface TournamentModalProps {
   isOpen: boolean;
@@ -13,60 +12,18 @@ interface TournamentModalProps {
 }
 
 export default function TournamentModal({ isOpen, onClose, roomId }: TournamentModalProps) {
-  const { user, addCoins, addXp } = useAuth();
+  const { user, addCoins } = useAuth();
   const [tournament, setTournament] = useState<Tournament>(INITIAL_TOURNAMENTS[0]);
   const [currentStep, setCurrentStep] = useState<'bracket' | 'create'>('bracket');
   const [newTourneyName, setNewTourneyName] = useState('Cosmic Clash Cup');
   const [newEntryFee, setNewEntryFee] = useState(25);
-  const [simulating, setSimulating] = useState(false);
+  const [playingFinal, setPlayingFinal] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSimulateNextRound = () => {
-    setSimulating(true);
-    playMessageSound();
-
-    setTimeout(() => {
-      setTournament((prev) => {
-        const matches = [...prev.matches];
-        // Check if final needs winner
-        const finalMatch = matches.find((m) => m.round === 'final');
-        if (finalMatch && !finalMatch.winnerId) {
-          // Play final between player1 (Maya) and player2 (Alex/User)
-          const userWins = Math.random() > 0.4; // 60% chance user wins
-          const winner = userWins ? finalMatch.player2 : finalMatch.player1;
-          finalMatch.winnerId = winner.id;
-          finalMatch.player1.score = userWins ? 11 : 14;
-          finalMatch.player2.score = userWins ? 14 : 11;
-
-          if (userWins) {
-            addCoins(prev.pot, `Won Tournament: ${prev.name}`, 'game_win');
-            addXp(50);
-            playWinSound();
-            confetti({
-              particleCount: 150,
-              spread: 100,
-              origin: { y: 0.5 },
-              colors: ['#FFD700', '#FF6B9D', '#22D3EE'],
-            });
-          }
-
-          return {
-            ...prev,
-            status: 'completed',
-            champion: { id: winner.id, name: winner.name },
-            matches,
-          };
-        }
-        return prev;
-      });
-      setSimulating(false);
-    }, 700);
-  };
-
   const handleCreateTournament = () => {
     if (user.coins < newEntryFee) return;
-    addCoins(-newEntryFee, `Created tournament: ${newTourneyName}`, 'game_bet');
+    addCoins(-newEntryFee, `Created tournament: ${newTourneyName}`, 'tournament_entry');
 
     const created: Tournament = {
       id: `tourney-${Date.now()}`,
@@ -97,6 +54,31 @@ export default function TournamentModal({ isOpen, onClose, roomId }: TournamentM
   const quarters = tournament.matches.filter((m) => m.round === 'quarters');
   const semis = tournament.matches.filter((m) => m.round === 'semis');
   const final = tournament.matches.find((m) => m.round === 'final');
+  const signedInPlayerFirst = final?.player1.id === user.id || final?.player1.id === 'user-me';
+
+  function finishFinal(outcome: ArenaOutcome, signedInScore: number, guestScore: number) {
+    if (!final || final.winnerId || outcome === 'draw') return;
+    const player1 = { ...final.player1, score: signedInPlayerFirst ? signedInScore : guestScore };
+    const player2 = { ...final.player2, score: signedInPlayerFirst ? guestScore : signedInScore };
+    const winner = player1.score > player2.score ? player1 : player2;
+    setTournament({
+      ...tournament,
+      status: 'completed',
+      champion: { id: winner.id, name: winner.name },
+      matches: tournament.matches.map((match) =>
+        match.id === final.id ? { ...final, player1, player2, winnerId: winner.id } : match),
+    });
+    if (outcome === 'player') {
+      addCoins(tournament.pot, `Won Tournament: ${tournament.name}`, 'tournament_win');
+    }
+  }
+
+  if (playingFinal && final) {
+    return <GamePanel initialGame="higher_card" tournamentTitle={`${tournament.name} Final`}
+      friendOpponent={signedInPlayerFirst ? final.player2 : final.player1}
+      onTournamentResult={finishFinal} onClose={() => setPlayingFinal(false)} />;
+  }
+
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
@@ -272,8 +254,8 @@ export default function TournamentModal({ isOpen, onClose, roomId }: TournamentM
                   Create Tournament
                 </button>
                 <button
-                  disabled={simulating || tournament.status === 'completed'}
-                  onClick={handleSimulateNextRound}
+                  disabled={!final || tournament.status === 'completed'}
+                  onClick={() => setPlayingFinal(true)}
                   className={`flex-1 py-2.5 rounded-xl font-extrabold text-xs transition-all flex items-center justify-center gap-1.5 ${
                     tournament.status === 'completed'
                       ? 'bg-zinc-800 text-zinc-500 cursor-default'
@@ -282,9 +264,7 @@ export default function TournamentModal({ isOpen, onClose, roomId }: TournamentM
                 >
                   <Play className="w-3.5 h-3.5 fill-current" />
                   <span>
-                    {simulating
-                      ? 'Playing Match...'
-                      : tournament.status === 'completed'
+                    {tournament.status === 'completed'
                       ? 'Tournament Concluded'
                       : 'Play Final Championship Match!'}
                   </span>

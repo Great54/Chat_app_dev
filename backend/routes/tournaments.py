@@ -25,6 +25,7 @@ from server import (
     api_router,
     db,
     add_coins,
+    create_notification,
     get_current_user,
     GAME_TYPES,
 )
@@ -363,7 +364,7 @@ async def _award_tournament_placement(user_id: str, placement: int, coins: int, 
     if placement == 1:
         parts.append(f"VIP Pro unlocked ({CHAMPION_VIP_DAYS} days)")
     body = " · ".join(parts) if parts else "Reward unlocked"
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": user_id,
         "title": f"{medal} #{placement} in {tournament_name}",
         "body": body,

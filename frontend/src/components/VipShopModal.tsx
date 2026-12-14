@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  Linking,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Ionicons } from '@expo/vector-icons';
@@ -30,12 +31,11 @@ interface VipTierConfig {
 }
 
 interface PaymentPackage {
-  id: string;       // vip_pro | vip_elite
+  id: string;
   tier: 'pro' | 'elite';
-  name: string;
-  amount: number;   // 319 / 499
-  currency: string; // INR
-  days: number;
+  months: number;
+  amount: number;
+  currency: string;
 }
 
 interface Props {
@@ -51,42 +51,10 @@ const showAlert = (title: string, message: string) => {
   }
 };
 
-const isEmbeddedIframe = (() => {
-  try {
-    return Platform.OS === 'web' && typeof window !== 'undefined' && window.self !== window.top;
-  } catch {
-    return Platform.OS === 'web'; // Cross-origin frame check threw → embedded
-  }
-})();
-
-const showConfirm = (title: string, message: string, onConfirm: () => void) => {
-  // Inside an embedded iframe (Emergent preview) `window.confirm` is silently
-  // suppressed in many browsers — the user taps Subscribe and nothing happens.
-  // Skip the confirm dialog there and call onConfirm directly so the test flow
-  // is unblocked. On native + standalone web, keep the system dialog.
-  if (Platform.OS === 'web' && typeof window !== 'undefined') {
-    if (isEmbeddedIframe) {
-      onConfirm();
-      return;
-    }
-    try {
-      if (window.confirm(`${title}\n\n${message}`)) onConfirm();
-    } catch {
-      onConfirm();
-    }
-  } else {
-    Alert.alert(title, message, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Confirm', onPress: onConfirm },
-    ]);
-  }
-};
-
 export default function VipShopModal({ visible, onClose }: Props) {
   const { user, refreshUser } = useAuth();
   const [tiers, setTiers] = useState<VipTierConfig[]>([]);
   const [packages, setPackages] = useState<PaymentPackage[]>([]);
-  const [loading, setLoading] = useState(false);
   const [payLoadingTier, setPayLoadingTier] = useState<string | null>(null);
   const [showVipProSettings, setShowVipProSettings] = useState(false);
 
@@ -108,77 +76,48 @@ export default function VipShopModal({ visible, onClose }: Props) {
 
   const loadPackages = async () => {
     try {
-      const res = await api.get('/payments/vip/packages');
+      const res = await api.get('/payments/razorpay/vip/packages');
       setPackages(Array.isArray(res.data) ? res.data : []);
     } catch {
       setPackages([]);
     }
   };
 
-  const packageForTier = (tierId: 'pro' | 'elite') =>
-    packages.find((p) => p.tier === tierId);
-
-  const handlePayWithCard = async (tier: VipTierConfig) => {
-    const pkg = packageForTier(tier.id);
-    if (!pkg) {
-      showAlert('Unavailable', 'Card payment is not configured yet — please try again later.');
-      return;
-    }
-    if (Platform.OS !== 'web' || typeof window === 'undefined') {
-      showAlert('Use the web app', 'Card checkout is only available in the web app for now.');
-      return;
-    }
-    setPayLoadingTier(tier.id);
+  const handleSubscribe = async (pkg: PaymentPackage) => {
+    setPayLoadingTier(pkg.id);
     try {
-      const res = await api.post('/payments/vip/checkout', {
-        packageId: pkg.id,
-        originUrl: window.location.origin,
-      });
-      const url: string | undefined = res.data?.url;
-      if (url) {
-        window.location.href = url;
-      } else {
-        showAlert('Error', 'Could not start checkout. Please try again.');
-        setPayLoadingTier(null);
-      }
-    } catch (e: any) {
-      showAlert('Payment error', e.response?.data?.detail || 'Could not start checkout.');
+      const { data } = await api.post('/payments/razorpay/vip/checkout', { packageId: pkg.id });
+      await Linking.openURL(data.url);
+    } catch (error: any) {
+      showAlert('Payment error', error.response?.data?.detail || 'Could not start checkout.');
+    } finally {
       setPayLoadingTier(null);
     }
   };
 
-  const handlePurchase = (tier: VipTierConfig) => {
-    if (!user) return;
-    const currentTier = user.vipTier;
-    let price = tier.price;
-    if (currentTier === 'pro' && tier.id === 'elite') {
-      price = tier.price - 1000;
-    }
-    showConfirm(
-      `Activate ${tier.name}`,
-      `This will deduct ${price} coins and grant you ${tier.bonusCoins} bonus coins + ${tier.vouchers} vouchers.`,
-      async () => {
-        setLoading(true);
-        try {
-          await api.post('/vip/purchase', { tier: tier.id });
-          await refreshUser();
-          showAlert('Success! 🎉', `Welcome to ${tier.name}!`);
-          onClose();
-        } catch (e: any) {
-          showAlert('Error', e.response?.data?.detail || 'Failed to activate VIP');
-        } finally {
-          setLoading(false);
-        }
+  const cancelRenewal = () => {
+    const cancel = async () => {
+      try {
+        const { data } = await api.post('/payments/razorpay/vip/cancel');
+        showAlert('VIP renewal', data.message);
+        await refreshUser();
+      } catch (error: any) {
+        showAlert('VIP renewal', error.response?.data?.detail || 'Could not cancel the subscription.');
       }
-    );
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm('Stop future VIP charges? Paid access continues through the paid period.')) void cancel();
+    } else {
+      Alert.alert('Cancel renewal?', 'Paid access continues through the paid period.', [
+        { text: 'Keep subscription', style: 'cancel' }, { text: 'Cancel renewal', onPress: cancel },
+      ]);
+    }
   };
 
   const renderTier = (tier: VipTierConfig) => {
     const styleConfig = VIP_STYLES[tier.id];
     const isCurrentTier = user?.vipTier === tier.id;
-    const isUpgradePath = user?.vipTier === 'pro' && tier.id === 'elite';
-    const isLocked = user?.vipTier === 'elite' && tier.id === 'pro';
-    const price = isUpgradePath ? tier.price - 1000 : tier.price;
+    const tierPlans = packages.filter((pkg) => pkg.tier === tier.id);
 
     return (
       <View key={tier.id} style={styles.tierCard} testID={`vip-tier-${tier.id}`}>
@@ -199,12 +138,7 @@ export default function VipShopModal({ visible, onClose }: Props) {
                 <Text style={[styles.tierName, { color: styleConfig.crownColor }]}>
                   {tier.name}
                 </Text>
-                <Text style={styles.tierPrice}>
-                  {price} 🪙 coins
-                  {isUpgradePath && (
-                    <Text style={styles.upgradeNote}> (upgrade)</Text>
-                  )}
-                </Text>
+                {isCurrentTier && <Text style={styles.tierPrice}>Active membership</Text>}
               </View>
             </View>
 
@@ -221,34 +155,16 @@ export default function VipShopModal({ visible, onClose }: Props) {
               ))}
             </View>
 
-            {isCurrentTier ? (
-              <View style={[styles.button, styles.buttonActive]}>
-                <Ionicons name="checkmark-circle" size={18} color={COLORS.text} />
-                <Text style={styles.buttonText}>Active</Text>
-              </View>
-            ) : isLocked ? (
-              <View style={[styles.button, styles.buttonLocked]}>
-                <Text style={styles.buttonTextLocked}>Lower tier</Text>
-              </View>
-            ) : (
-              <TouchableOpacity
-                style={[styles.button, { backgroundColor: styleConfig.crownColor }]}
-                onPress={() => handlePurchase(tier)}
-                disabled={loading}
-                testID={`subscribe-${tier.id}`}
-              >
-                {loading ? (
-                  <ActivityIndicator color={COLORS.background} />
-                ) : (
-                  <>
-                    <Ionicons name="rocket" size={16} color={COLORS.background} />
-                    <Text style={[styles.buttonText, { color: COLORS.background }]}>
-                      {isUpgradePath ? 'Upgrade' : 'Subscribe'}
-                    </Text>
-                  </>
+            {tierPlans.map((pkg) => (
+              <TouchableOpacity key={pkg.id} style={[styles.button, { backgroundColor: styleConfig.crownColor }]}
+                onPress={() => handleSubscribe(pkg)} disabled={payLoadingTier !== null} testID={`subscribe-${pkg.id}`}>
+                {payLoadingTier === pkg.id ? <ActivityIndicator color={COLORS.background} /> : (
+                  <Text style={[styles.buttonText, { color: COLORS.background }]}>
+                    ₹{pkg.amount / 100} / {pkg.months === 1 ? 'month' : '6 months'}
+                  </Text>
                 )}
               </TouchableOpacity>
-            )}
+            ))}
           </View>
         </LinearGradient>
       </View>
@@ -281,7 +197,9 @@ export default function VipShopModal({ visible, onClose }: Props) {
           {user && (
             <View style={styles.balanceRow}>
               <Ionicons name="wallet" size={16} color={COLORS.coin} />
-              <Text style={styles.balanceText}>Your balance: {user.coins} coins</Text>
+              <Text style={styles.balanceText}>Plans renew through Razorpay for up to one year.</Text>
+              <TouchableOpacity onPress={refreshUser}><Text style={styles.balanceText}>Refresh VIP status</Text></TouchableOpacity>
+              <TouchableOpacity onPress={cancelRenewal}><Text style={styles.balanceText}>Cancel renewal</Text></TouchableOpacity>
               {user.vipTier && (
                 <View style={styles.currentVipBadge}>
                   <Ionicons name={user.vipTier === 'elite' ? 'diamond' : 'star'} size={12} color={COLORS.background} />

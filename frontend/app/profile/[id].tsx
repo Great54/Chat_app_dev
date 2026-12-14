@@ -149,7 +149,7 @@ export default function ProfileViewScreen() {
 
   // --- Quick actions ---
   const handleAddFriend = async () => {
-    if (!profile) return;
+    if (!profile || profile.isSelf) return;
     try {
       if (profile.friendStatus === 'none') {
         await api.post('/friends/request', { receiverId: profile.id });
@@ -207,6 +207,7 @@ export default function ProfileViewScreen() {
     );
   }
 
+  const LikesStat = profile.isSelf ? View : TouchableOpacity;
   const vipStyle = profile.vipTier ? VIP_STYLES[profile.vipTier] : null;
   const headerTranslate = headerAnim.interpolate({ inputRange: [0, 1], outputRange: [20, 0] });
   const tabTranslate = tabAnim.interpolate({ inputRange: [0, 1], outputRange: [16, 0] });
@@ -327,13 +328,10 @@ export default function ProfileViewScreen() {
                 <Text style={[styles.statCircleLabel, { color: '#a16207' }]}>Coins</Text>
               </View>
 
-              {/* Likes — TAPPABLE (one-per-user toggle) */}
-              <TouchableOpacity
-                onPress={handleLikeToggle}
-                disabled={profile.isSelf || likeBusy}
-                activeOpacity={0.8}
+              <LikesStat
+                {...(!profile.isSelf ? { onPress: handleLikeToggle, disabled: likeBusy, activeOpacity: 0.8, accessibilityRole: 'button' as const } : {})}
                 testID="profile-stat-likes"
-                style={[styles.statCircle, styles.statCircleLikes, profile.hasLiked && styles.statCircleLikesActive]}
+                style={[styles.statCircle, styles.statCircleLikes, !profile.isSelf && profile.hasLiked && styles.statCircleLikesActive]}
               >
                 <Animated.View style={{ alignItems: 'center', transform: [{ scale: likeScale }] }}>
                   <View style={styles.likeIconRow}>
@@ -345,10 +343,10 @@ export default function ProfileViewScreen() {
                     <Text style={[styles.statCircleValue, { color: profile.hasLiked ? '#7f1d1d' : '#9d174d' }]}>{profile.likesCount ?? 0}</Text>
                   </View>
                   <Text style={[styles.statCircleLabel, { color: '#9d174d' }]}>
-                    {profile.hasLiked ? 'Liked' : 'Likes'}
+                    {!profile.isSelf && profile.hasLiked ? 'Liked' : 'Likes'}
                   </Text>
                 </Animated.View>
-              </TouchableOpacity>
+              </LikesStat>
 
               <View style={[styles.statCircle, styles.statCircleFriends]} testID="profile-stat-friends">
                 <Text style={[styles.statCircleValue, { color: '#1e40af' }]}>{profile.friendCount}</Text>

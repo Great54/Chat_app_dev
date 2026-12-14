@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Room } from '../types';
 import { INITIAL_ROOMS, INITIAL_MEMBERS } from '../utils/storage';
 import { useAuth } from '../contexts/AuthContext';
-import { playRoomEnterSound } from '../utils/sound';
 import {
   Star,
   Users,
@@ -100,19 +99,13 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
       return 0; // default trending
     });
 
-  // Direct room entry: ZERO popups, ZERO delays
-  const handleJoin = (roomId: string) => {
-    playRoomEnterSound();
-    onSelectRoom(roomId);
-  };
-
   const handleAutoJoin = () => {
     setAutoJoining(true);
     setTimeout(() => {
       const res = autoJoin();
       setAutoJoining(false);
       if (res) {
-        handleJoin(res.roomId);
+        onSelectRoom(res.roomId);
       }
     }, 400);
   };
@@ -252,7 +245,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
             <div
               key={room.id}
               className="group bg-white rounded-3xl overflow-hidden transition-all duration-300 flex flex-col justify-between relative shadow-sm hover:shadow-xl cursor-pointer"
-              onClick={() => handleJoin(room.id)}
+              onClick={() => onSelectRoom(room.id)}
             >
               {/* Room Banner Area */}
               <div className="relative h-40 bg-slate-100 overflow-hidden">
@@ -334,7 +327,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-black text-slate-800 flex items-center gap-1">
                         <Users className="w-3.5 h-3.5 text-purple-600" />
-                        <span>Avatars Inside ({roomMembers.length}):</span>
+                        <span>Members Inside ({roomMembers.length}):</span>
                       </span>
                       <button
                         onClick={() => setPeekingRoomId(null)}
@@ -375,7 +368,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                   </button>
 
                   <button
-                    onClick={() => handleJoin(room.id)}
+                    onClick={() => onSelectRoom(room.id)}
                     className="flex-1 py-2.5 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-105 active:scale-[0.98] text-white text-xs font-black transition-all shadow-sm shadow-purple-600/25 flex items-center justify-center gap-1.5"
                   >
                     <span>Enter Room</span>

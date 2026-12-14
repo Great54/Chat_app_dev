@@ -1,7 +1,8 @@
+import { MEMBERSHIP_NAMES } from '../utils/membershipNames';
 import React, { useState, useEffect, useRef } from 'react';
 import { Search, X, Globe, Users, Dices, Trophy, Crown, ArrowRight, Sparkles } from 'lucide-react';
-import { INITIAL_ROOMS, INITIAL_FRIENDS, GIFTS_CATALOG } from '../utils/storage';
-import { Room, Friend } from '../types';
+import { INITIAL_ROOMS, INITIAL_FRIENDS } from '../utils/storage';
+import { listLocalProfiles } from '../utils/localProfiles';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -55,7 +56,11 @@ export default function GlobalSearchModal({
       r.tags?.some((t) => t.toLowerCase().includes(q))
   );
 
-  const matchedFriends = INITIAL_FRIENDS.filter(
+  const localMembers = listLocalProfiles().map(({ id, username, displayName, photoUrl, level, vipTier, bio }) => ({
+    id, username, displayName, photoUrl, level, vipTier, bio,
+  }));
+  const members = [...localMembers, ...INITIAL_FRIENDS.filter((friend) => !localMembers.some(({ id }) => id === friend.id))];
+  const matchedFriends = members.filter(
     (f) =>
       !q ||
       f.displayName.toLowerCase().includes(q) ||
@@ -63,9 +68,8 @@ export default function GlobalSearchModal({
   );
 
   const games = [
-    { id: 'higher_card', name: 'Higher Card Duel', desc: 'Card game with 2.2x pot multiplier', icon: '🃏' },
+    { id: 'higher_card', name: 'Higher Card Duel', desc: 'Higher card wins both entries', icon: '🃏' },
     { id: 'dice_roll', name: '2-Dice High Roller', desc: 'Roll dice higher than opponent', icon: '🎲' },
-    { id: 'spin_wheel', name: 'Wheel of Fortune', desc: '10-coin spin for up to 100 coins', icon: '🎡' },
     { id: 'tourney', name: 'Knockout Tournament', desc: '8-Player championship bracket', icon: '🏆' },
   ].filter((g) => !q || g.name.toLowerCase().includes(q) || g.desc.toLowerCase().includes(q));
 
@@ -181,7 +185,7 @@ export default function GlobalSearchModal({
                         </div>
                         {friend.vipTier && (
                           <span className="text-[9px] font-extrabold uppercase px-1 rounded bg-amber-400/20 text-amber-300">
-                            {friend.vipTier}
+                            {MEMBERSHIP_NAMES[friend.vipTier]}
                           </span>
                         )}
                       </div>

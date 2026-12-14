@@ -7,7 +7,7 @@ Tests for the NEW features in GenC Vibez backend (iteration 5):
   - POST /api/coins/send                 (happy + 4 validation paths)
   - POST /api/rooms/{id}/join            (verify currentRoomId is set — was the ObjectId bug)
   - POST /api/rooms/{id}/games           (image/tagline fields, status=waiting)
-  - Full game flow (host + 2nd player, 70/30 pot split, +10/+5 points,
+  - Full game flow (host + 2nd player, winner-takes-pot duel, +10/+5 points,
                     gameWins/gameRunnerUps, placement)
   - Game aborted scenario (solo host -> refund + status=aborted)
   - POST /api/rooms/{id}/tournaments     (creator auto-joined, 10 coin deducted)
@@ -360,23 +360,22 @@ class TestGameHostAndFlow:
         resolved = rg.json()
         assert resolved["status"] == "completed", f"got {resolved['status']}"
 
-        # Winner share = round(20*0.7)=14 ; runner share = 20-14 = 6
-        assert resolved["winnerShare"] == 14, f"winnerShare={resolved['winnerShare']}"
-        assert resolved["runnerShare"] == 6,  f"runnerShare={resolved['runnerShare']}"
+        assert resolved["winnerShare"] == 20, f"winnerShare={resolved['winnerShare']}"
+        assert resolved["runnerShare"] == 0,  f"runnerShare={resolved['runnerShare']}"
 
         # Placements present
         placements = sorted([p.get("placement") for p in resolved["players"]])
         assert placements == [1, 2], f"placements={placements}"
 
-        # Coins: winner = -10 + 14 = +4, runner = -10 + 6 = -4
+        # Coins: winner = -10 + 20 = +10, runner = -10
         winner_id = resolved["winnerId"]
         if winner_id == alice_id:
-            assert _get_coins(USERS["alice"]["email"]) == a_before + 4
-            assert _get_coins(USERS["bob"]["email"])   == b_before - 4
+            assert _get_coins(USERS["alice"]["email"]) == a_before + 10
+            assert _get_coins(USERS["bob"]["email"])   == b_before - 10
             winner_email, runner_email = USERS["alice"]["email"], USERS["bob"]["email"]
         else:
-            assert _get_coins(USERS["bob"]["email"])   == b_before + 4
-            assert _get_coins(USERS["alice"]["email"]) == a_before - 4
+            assert _get_coins(USERS["bob"]["email"])   == b_before + 10
+            assert _get_coins(USERS["alice"]["email"]) == a_before - 10
             winner_email, runner_email = USERS["bob"]["email"], USERS["alice"]["email"]
 
         # Stats on users

@@ -1,3 +1,4 @@
+import { MEMBERSHIP_NAMES } from '../utils/membershipNames';
 import React, { useState, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { Post } from '../types';
@@ -23,6 +24,7 @@ import ProfilePopupModal from './ProfilePopupModal';
 interface BoardPostsSectionProps {
   roomId?: string;
   roomName?: string;
+  onOpenDm?: (recipient: { id: string; name: string; photoUrl?: string }) => void;
   filterAuthorId?: string; // If set, only show posts from this user (e.g. for ProfileView)
 }
 
@@ -30,6 +32,7 @@ export default function BoardPostsSection({
   roomId,
   roomName = 'Room Lounge',
   filterAuthorId,
+  onOpenDm,
 }: BoardPostsSectionProps) {
   const { user, posts, createPost, likePost, commentOnPost, reportPost } = useAuth();
   const [postText, setPostText] = useState('');
@@ -333,7 +336,7 @@ export default function BoardPostsSection({
                     </span>
                     {activePost.authorVipTier && (
                       <span className="text-[9px] uppercase font-black px-1.5 py-0.2 rounded bg-amber-400/20 text-amber-300 shrink-0">
-                        {activePost.authorVipTier}
+                        {MEMBERSHIP_NAMES[activePost.authorVipTier]}
                       </span>
                     )}
                   </div>
@@ -643,6 +646,7 @@ export default function BoardPostsSection({
         isOpen={!!selectedUser}
         onClose={() => setSelectedUser(null)}
         targetUser={selectedUser}
+        onOpenDm={onOpenDm}
       />
     </div>
   );

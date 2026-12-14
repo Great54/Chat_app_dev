@@ -1,22 +1,12 @@
-import { Room, User, RoomMember, Message, LeaderboardEntry, Gift, Tournament, Friend, Notification, Post, PostComment } from '../types';
+import { Room, User, RoomMember, Message, LeaderboardEntry, Tournament, Friend, Notification, Post, PostComment } from '../types';
 
-export const GIFTS_CATALOG: Gift[] = [
-  { id: 'gift-rose', name: 'Rose', icon: '🌹', price: 10, color: '#f43f5e', description: 'A sweet rose to show appreciation' },
-  { id: 'gift-heart', name: 'Heart', icon: '💖', price: 20, color: '#ec4899', description: 'Sparkling love and good vibes' },
-  { id: 'gift-coffee', name: 'Coffee', icon: '☕', price: 30, color: '#d97706', description: 'Warm coffee for long late-night chats' },
-  { id: 'gift-cake', name: 'Birthday Cake', icon: '🎂', price: 50, color: '#8b5cf6', description: 'Celebrate good times together' },
-  { id: 'gift-diamond', name: 'Diamond', icon: '💎', price: 100, color: '#06b6d4', description: 'Precious sparkling diamond' },
-  { id: 'gift-crown', name: 'Royal Crown', icon: '👑', price: 250, color: '#fbbf24', description: 'For true royalty and champions' },
-  { id: 'gift-rocket', name: 'Rocket', icon: '🚀', price: 500, color: '#ef4444', description: 'Send good vibes to the moon' },
-  { id: 'gift-car', name: 'Sports Car', icon: '🏎️', price: 1000, color: '#3b82f6', description: 'Ultimate luxury showstopper' },
-];
 
 export const INITIAL_ROOMS: Room[] = [
   {
     id: 'room-world',
     roomName: 'World Vibez',
     roomCategory: 'Global & General',
-    roomDescription: 'Global chat & community hub for vibing, chill music, and meeting friends from everywhere.',
+    roomDescription: 'Meet people from around the world, share your culture, and make new friends.',
     roomBanner: '/public/rooms/philippines.png',
     currentUserCount: 16,
     maxCapacity: 36,
@@ -26,7 +16,7 @@ export const INITIAL_ROOMS: Room[] = [
     id: 'room-games',
     roomName: 'Games Hub',
     roomCategory: 'Gaming & High Stakes',
-    roomDescription: 'Play Higher Card, Dice Roll, and 8-player Knockout Tournaments with real pot stakes!',
+    roomDescription: 'Meet other players, challenge a friend to Card Duel or Dice, and join knockout tournaments.',
     roomBanner: '/public/rooms/birthday.png',
     currentUserCount: 22,
     maxCapacity: 36,
@@ -36,7 +26,7 @@ export const INITIAL_ROOMS: Room[] = [
     id: 'room-bts',
     roomName: 'BTS Army',
     roomCategory: 'Music & K-Pop',
-    roomDescription: 'K-pop fans, stan talk, track drops, concert stories, and purring purple heart vibes.',
+    roomDescription: 'Meet fellow ARMY, share your favorite BTS songs, and talk about comebacks and concert memories.',
     roomBanner: '/public/rooms/philippines.png',
     currentUserCount: 12,
     maxCapacity: 36,
@@ -46,7 +36,7 @@ export const INITIAL_ROOMS: Room[] = [
     id: 'room-hp',
     roomName: 'Harry Potter Fans',
     roomCategory: 'Fandom & Lounge',
-    roomDescription: 'Wizarding lounge, Hogwarts house sorting, spell debates, and butterbeer chatter.',
+    roomDescription: 'Meet fellow Harry Potter fans, compare Hogwarts houses, and talk about your favorite books, films, and spells.',
     roomBanner: '/public/rooms/birthday.png',
     currentUserCount: 14,
     maxCapacity: 36,
@@ -162,7 +152,6 @@ export const INITIAL_NOTIFICATIONS: Notification[] = [
     read: false,
   },
   { id: 'n1', title: 'Daily Login Reward', message: 'You earned 50 coins for logging in today!', type: 'reward', time: '45m ago', read: true },
-  { id: 'n2', title: 'New Room Member', message: 'Luna Star joined World Vibez', type: 'system', time: '1h ago', read: true },
   { id: 'n3', title: 'Tournament Crown', message: 'Higher Card Arena knockout bracket is open!', type: 'tournament', time: '2h ago', read: true },
 ];
 

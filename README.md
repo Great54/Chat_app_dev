@@ -290,3 +290,53 @@ src/
 
 ## License
 MIT — Built with ❤️ on Emergent
+
+## Installable mobile app
+
+The Capacitor Android and iOS projects package the same React interface and
+game logic as the Vite preview. The app starts from its bundled files and does
+not require a hosted website or a running Vite server. It is separate from
+the older Expo project in `frontend/`.
+
+From the repository root, install the Node dependencies and run
+`npm run sync:mobile` after changing the shared UI or assets. Open the app with
+`npm run open:android` or `npm run open:ios` to build and test in Android Studio
+or Xcode. For an Android test APK, run `./gradlew :app:assembleDebug` from
+`android/` with Java 21 and the Android 36 SDK installed. With a device or
+emulator connected, run `./gradlew :app:connectedDebugAndroidTest` to check
+that the installed app includes its local entry point and artwork.
+
+The packaged preview keeps the existing device-local account, inventory and
+pass-and-play behavior. A website domain is optional. Synced accounts and live
+play across phones require backend integration, and live VIP checkout
+requires a configured, reachable payment backend.
+
+## Razorpay VIP subscriptions
+
+Create four INR plans in the Razorpay merchant dashboard in Test mode first.
+
+| Server setting | Razorpay period | Interval | Amount in paise |
+| --- | --- | ---: | ---: |
+| `RAZORPAY_PLAN_PRO_MONTHLY` | monthly | 1 | 19900 |
+| `RAZORPAY_PLAN_ELITE_MONTHLY` | monthly | 1 | 29900 |
+| `RAZORPAY_PLAN_PRO_SIX_MONTHS` | monthly | 6 | 69900 |
+| `RAZORPAY_PLAN_ELITE_SIX_MONTHS` | monthly | 6 | 89900 |
+
+Set these four environment variables to their Razorpay plan IDs. Set
+`RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and a
+strong `SECRET_KEY` of at least 32 characters on the FastAPI server. Send
+`subscription.charged` webhook events to
+`https://<your-api-host>/api/webhook/razorpay`, with the same webhook secret
+used by the server. Hosted checkout renews up to 12 monthly payments or 2
+six-month payments. Cancellation stops future charges and preserves the
+already-paid period.
+
+For the Vite frontend, set `VITE_VIP_API_URL` to the FastAPI origin, then
+rebuild the web app. The VIP screen signs into the backend account
+separately from the local demo sign-in. The Expo frontend uses its existing
+authenticated API connection. Keep Razorpay secrets on the server.
+
+Verify hosted checkout, webhook delivery, paid access and cancellation in
+Test mode before switching to the matching Live mode keys, plans and
+webhook. Merchant onboarding and settlement settings are managed in the
+Razorpay dashboard.

@@ -111,13 +111,7 @@ export default function ChangeAvatarModal({ isOpen, onClose }: ChangeAvatarModal
             <div className="relative">
               {/* Square avatar container */}
               <div
-                className={`w-20 h-20 rounded-xl overflow-hidden p-1 shadow-lg aspect-square ${
-                  user.vipTier === 'elite'
-                    ? 'bg-gradient-to-tr from-pink-500 via-purple-500 to-cyan-400'
-                    : user.vipTier === 'pro'
-                    ? 'bg-gradient-to-tr from-amber-400 via-amber-500 to-yellow-300'
-                    : 'bg-zinc-800'
-                }`}
+                className="size-20 overflow-hidden rounded-xl bg-zinc-800 shadow-lg"
               >
                 <img
                   src={selectedUrl || user.photoUrl}

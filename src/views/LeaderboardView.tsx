@@ -1,3 +1,4 @@
+import { MEMBERSHIP_NAMES } from '../utils/membershipNames';
 import React, { useState } from 'react';
 import { LeaderboardEntry } from '../types';
 import { INITIAL_LEADERBOARD } from '../utils/storage';
@@ -5,7 +6,7 @@ import { Trophy, Coins, Crown, Diamond, Star, Sparkles, Flame, Shield, Search, X
 import ProfilePopupModal from '../components/ProfilePopupModal';
 
 interface LeaderboardViewProps {
-  onOpenDm?: (user: { id: string; name: string }) => void;
+  onOpenDm?: (user: { id: string; name: string; photoUrl?: string }) => void;
 }
 
 export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
@@ -91,7 +92,7 @@ export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
         </div>
         <h2 className="text-2xl sm:text-3xl font-black text-white">GenC Hall of Fame</h2>
         <p className="text-xs text-zinc-400 max-w-md mx-auto">
-          Tournament victories, Higher Card streaks, and coin spent glory. Climb the arena podium!
+          Only host-run tournaments award leaderboard points. First, second, and third earn 30, 20, and 10 points. Single games and private tournaments earn zero points.
         </p>
 
         {/* Tab Switcher */}
@@ -261,7 +262,7 @@ export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
                     </span>
                     {entry.vipTier && (
                       <span className="text-[9px] font-black uppercase px-1.5 py-0.2 rounded bg-amber-400/20 text-amber-300">
-                        {entry.vipTier}
+                        {MEMBERSHIP_NAMES[entry.vipTier]}
                       </span>
                     )}
                   </div>

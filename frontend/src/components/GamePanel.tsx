@@ -314,7 +314,7 @@ const GamePanel = forwardRef<GamePanelHandle, Props>(function GamePanel(
             </View>
 
             <Text style={styles.lightModalSubtitle}>
-              Set your own entry fee · Pot is split equally between winner & runner-up
+              Choose your entry fee · In a duel, the winner takes both entries
             </Text>
 
             <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
@@ -451,7 +451,7 @@ const GamePanel = forwardRef<GamePanelHandle, Props>(function GamePanel(
                       <Text style={styles.configPreviewLine}>Max pot · <Text style={styles.configPreviewStrong}>{maxPot}🪙</Text></Text>
                       <Text style={styles.configPreviewLine}>🏆 Winner · <Text style={styles.configPreviewStrong}>{remainder}🪙 + 10 pts</Text></Text>
                       <Text style={styles.configPreviewLine}>🥈 Runner-up · <Text style={styles.configPreviewStrong}>{each}🪙 + 5 pts</Text></Text>
-                      <Text style={styles.configPreviewSub}>Pot scales with actual joiners — split 50/50.</Text>
+                      <Text style={styles.configPreviewSub}>Two players: winner takes the pot. Three or more: top two split it.</Text>
                     </View>
                   );
                 })()}

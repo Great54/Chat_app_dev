@@ -471,7 +471,7 @@ async def maybe_grant_vip_pro_monthly(user: dict) -> Optional[int]:
     """If user is VIP Pro/Elite and the configured interval has passed since the last
     monthly grant, award the tier-appropriate coin amount.
     Returns the granted amount, or None if not granted."""
-    tier = user.get("vipTier")
+    tier = effective_vip_tier(user)
     cfg = get_tier_config(tier)
     if not cfg:
         return None
@@ -489,7 +489,7 @@ async def maybe_grant_vip_pro_monthly(user: dict) -> Optional[int]:
         {"_id": ObjectId(user_id)},
         {"$set": {"vipProMonthlyGrantAt": now}},
     )
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": user_id,
         "title": f"💎 {cfg['label']} Monthly Bonus!",
         "body": f"You received {monthly_coins} coins as your {cfg['label']} monthly reward.",
@@ -551,6 +551,19 @@ class BoardCommentResponse(BaseModel):
     text: str
     createdAt: datetime
 
+def effective_vip_tier(user: dict) -> str | None:
+    now = datetime.now().timestamp()
+    paid = user.get("razorpayPaidThrough") or {}
+    legacy_tier = user.get("vipTier")
+    legacy_expiry = user.get("vipExpiresAt")
+    if isinstance(legacy_expiry, datetime) and legacy_expiry <= datetime.utcnow():
+        legacy_tier = None
+    for tier in ("elite", "pro"):
+        if paid.get(tier, 0) > now or legacy_tier == tier:
+            return tier
+    return None
+
+
 def _build_user_profile(user: dict) -> UserProfile:
     return UserProfile(
         id=str(user["_id"]),
@@ -561,7 +574,7 @@ def _build_user_profile(user: dict) -> UserProfile:
         bannerUrl=user.get("bannerUrl"),
         bio=user.get("bio", ""),
         coins=user.get("coins", 0),
-        vipTier=user.get("vipTier"),
+        vipTier=effective_vip_tier(user),
         vouchers=user.get("vouchers", 0),
         currentRoomId=user.get("currentRoomId"),
         onlineStatus=user.get("onlineStatus", True),
@@ -605,6 +618,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     user = await db.users.find_one({"_id": ObjectId(user_id)})
     if user is None:
         raise HTTPException(status_code=401, detail="User not found")
+    user["vipTier"] = effective_vip_tier(user)
     # Serialize ObjectId fields
     user["_id"] = str(user["_id"])
     if user.get("currentRoomId") and ObjectId.is_valid(str(user.get("currentRoomId"))):
@@ -677,7 +691,7 @@ async def create_room_activity(
             "actorId": actor_id,
             "actorName": actor.get("displayName", "Unknown"),
             "actorPhoto": actor.get("photoUrl"),
-            "actorVipTier": actor.get("vipTier"),
+            "actorVipTier": effective_vip_tier(actor),
             "targetId": target_id,
             "targetName": target_name,
             "targetPhoto": target_photo,
@@ -714,7 +728,7 @@ async def _create_activity(
             if actor:
                 actor_name = actor.get("displayName")
                 actor_photo = actor.get("photoUrl")
-                actor_vip = actor.get("vipTier")
+                actor_vip = effective_vip_tier(actor)
         except Exception:
             pass
 
@@ -985,7 +999,7 @@ async def get_profile_card(user_id: str, current_user: dict = Depends(get_curren
 
     # Badges (computed from vipTier + future achievements)
     badges = []
-    vip = user.get("vipTier")
+    vip = effective_vip_tier(user)
     if vip == "elite":
         badges.append({"id": "elite", "label": "ELITE", "color": "#FF6B9D", "icon": "diamond"})
     elif vip == "pro":
@@ -1051,6 +1065,7 @@ async def like_user_profile(user_id: str, current_user: dict = Depends(get_curre
     Idempotent: calling twice in a row just toggles."""
     if not ObjectId.is_valid(user_id):
         raise HTTPException(status_code=400, detail="Invalid user id")
+    user_id = str(ObjectId(user_id))
     me_id = str(current_user["_id"])
     if me_id == user_id:
         raise HTTPException(status_code=400, detail="You can't like your own profile")
@@ -1106,7 +1121,7 @@ async def get_user_friends(user_id: str, current_user: dict = Depends(get_curren
             "username": u["username"],
             "displayName": u["displayName"],
             "photoUrl": u.get("photoUrl"),
-            "vipTier": u.get("vipTier"),
+            "vipTier": effective_vip_tier(u),
             "onlineStatus": u.get("onlineStatus", False),
         })
     return result
@@ -1210,7 +1225,7 @@ async def send_gift(payload: GiftSendPayload, current_user: dict = Depends(get_c
     })
 
     # Notify receiver
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": payload.receiverId,
         "title": f"🎁 You received a {gift['name']}!",
         "body": f"{current_user['displayName']} sent you a {gift['name']}",
@@ -1325,7 +1340,7 @@ async def get_feed(
                     "username": u["username"],
                     "displayName": u["displayName"],
                     "photoUrl": u.get("photoUrl"),
-                    "vipTier": u.get("vipTier"),
+                    "vipTier": effective_vip_tier(u),
                 }
         except Exception:
             continue
@@ -1678,7 +1693,7 @@ async def get_room_members(room_id: str):
             "userId": member["userId"],
             "username": member["username"],
             "profilePhoto": user_doc.get("photoUrl") if user_doc else member.get("profilePhoto"),
-            "vipTier": user_doc.get("vipTier") if user_doc else None,
+            "vipTier": effective_vip_tier(user_doc) if user_doc else None,
             "vipBadgeId": user_doc.get("vipBadgeId") if user_doc else None,
             "auraType": user_doc.get("auraType") if user_doc else None,
             "auraColor": user_doc.get("auraColor") if user_doc else None,
@@ -1743,7 +1758,7 @@ async def get_messages(room_id: str, limit: int = 50):
             "messageText": msg["messageText"],
             "createdAt": msg["createdAt"],
             "reactions": msg.get("reactions", []),
-            "senderVipTier": sender.get("vipTier"),
+            "senderVipTier": effective_vip_tier(sender),
             "senderVipBadgeId": sender.get("vipBadgeId"),
             "senderAuraType": sender.get("auraType"),
             "senderAuraColor": sender.get("auraColor"),
@@ -1811,16 +1826,16 @@ async def send_message(room_id: str, message_data: MessageCreate, current_user: 
 async def send_direct_message(message_data: DirectMessage, current_user: dict = Depends(get_current_user)):
     """Send a private message to another user"""
     sender_id = str(current_user["_id"])
-    receiver_id = message_data.receiverId
-    
+    if not ObjectId.is_valid(message_data.receiverId):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    receiver_id = str(ObjectId(message_data.receiverId))
+    if sender_id == receiver_id:
+        raise HTTPException(status_code=400, detail="Cannot send message to yourself")
+
     # Verify receiver exists
     receiver = await db.users.find_one({"_id": ObjectId(receiver_id)})
     if not receiver:
         raise HTTPException(status_code=404, detail="User not found")
-    
-    # Prevent sending message to self
-    if sender_id == receiver_id:
-        raise HTTPException(status_code=400, detail="Cannot send message to yourself")
     
     # Create direct message
     dm_doc = {
@@ -1836,7 +1851,7 @@ async def send_direct_message(message_data: DirectMessage, current_user: dict = 
     result = await db.direct_messages.insert_one(dm_doc)
     
     # Create notification for receiver
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": receiver_id,
         "title": "New Message",
         "body": f"{current_user['displayName']} sent you a message",
@@ -2083,8 +2098,12 @@ async def claim_daily_reward(current_user: dict = Depends(get_current_user)):
 @api_router.post("/friends/request")
 async def send_friend_request(friend_req: FriendRequest, current_user: dict = Depends(get_current_user)):
     sender_id = str(current_user["_id"])
-    receiver_id = friend_req.receiverId
-    
+    if not ObjectId.is_valid(friend_req.receiverId):
+        raise HTTPException(status_code=400, detail="Invalid user id")
+    receiver_id = str(ObjectId(friend_req.receiverId))
+    if sender_id == receiver_id:
+        raise HTTPException(status_code=400, detail="You cannot add yourself as a friend")
+
     # Check if already friends or request exists
     existing = await db.friends.find_one({
         "$or": [
@@ -2104,7 +2123,7 @@ async def send_friend_request(friend_req: FriendRequest, current_user: dict = De
     })
     
     # Create notification
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": receiver_id,
         "title": "New Friend Request",
         "body": f"{current_user['displayName']} sent you a friend request",
@@ -2137,14 +2156,16 @@ async def accept_friend_request(request_id: str, current_user: dict = Depends(ge
     
     if friend_req["receiverId"] != str(current_user["_id"]):
         raise HTTPException(status_code=403, detail="Not authorized")
-    
+    if friend_req["senderId"].lower() == friend_req["receiverId"].lower():
+        raise HTTPException(status_code=400, detail="You cannot add yourself as a friend")
+
     await db.friends.update_one(
         {"_id": ObjectId(request_id)},
         {"$set": {"status": "accepted"}}
     )
     
     # Notify sender that request was accepted
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": friend_req["senderId"],
         "title": "Friend Request Accepted",
         "body": f"{current_user['displayName']} accepted your friend request",
@@ -2351,14 +2372,62 @@ async def search_users(q: str, current_user: dict = Depends(get_current_user)):
 
 # ==================== NOTIFICATIONS ====================
 
+NOTIFICATION_MAX_AGE = timedelta(days=8)
+NOTIFICATION_LIMIT = 80
+NOTIFICATION_ORDER = [("createdAt", -1), ("_id", -1)]
+ROOM_JOIN_NOTIFICATION = {
+    "$or": [
+        {"title": {"$regex": "^New Room Member$", "$options": "i"}},
+        {"type": {"$in": ["user_joined", "room_join", "room_member_join"]}},
+    ]
+}
+
+
+async def trim_notifications(user_id: str) -> None:
+    # Delete by the overflow row's sort keys so concurrent inserts cannot
+    # cause a newer notification to be removed by an earlier cleanup.
+    overflow = await db.notifications.find(
+        {"userId": user_id}, {"createdAt": 1}
+    ).sort(NOTIFICATION_ORDER).skip(NOTIFICATION_LIMIT).limit(1).to_list(1)
+    if overflow:
+        oldest_extra = overflow[0]
+        await db.notifications.delete_many({
+            "userId": user_id,
+            "$or": [
+                {"createdAt": {"$lt": oldest_extra["createdAt"]}},
+                {"createdAt": oldest_extra["createdAt"], "_id": {"$lte": oldest_extra["_id"]}},
+            ],
+        })
+
+
+async def create_notification(notification: dict) -> None:
+    await db.notifications.insert_one(notification)
+    await trim_notifications(notification["userId"])
+
+
+async def create_notifications(notifications: list[dict]) -> None:
+    await db.notifications.insert_many(notifications)
+    for user_id in {notification["userId"] for notification in notifications}:
+        await trim_notifications(user_id)
+
+
+def active_notifications(user_id: str) -> dict:
+    return {
+        "userId": user_id,
+        "createdAt": {"$gt": datetime.utcnow() - NOTIFICATION_MAX_AGE},
+        "$nor": ROOM_JOIN_NOTIFICATION["$or"],
+    }
+
+
 @api_router.get("/notifications")
-async def get_notifications(current_user: dict = Depends(get_current_user), limit: int = 50):
-    """Get user notifications"""
+async def get_notifications(current_user: dict = Depends(get_current_user), limit: int = NOTIFICATION_LIMIT):
+    """Get the newest retained notifications."""
     user_id = str(current_user["_id"])
     
+    limit = max(1, min(limit, NOTIFICATION_LIMIT))
     notifications = await db.notifications.find(
-        {"userId": user_id}
-    ).sort("createdAt", -1).limit(limit).to_list(limit)
+        active_notifications(user_id)
+    ).sort(NOTIFICATION_ORDER).limit(limit).to_list(limit)
     
     return [
         {
@@ -2375,11 +2444,10 @@ async def get_notifications(current_user: dict = Depends(get_current_user), limi
 async def get_unread_count(current_user: dict = Depends(get_current_user)):
     """Get count of unread notifications"""
     user_id = str(current_user["_id"])
-    count = await db.notifications.count_documents({
-        "userId": user_id,
-        "readStatus": False
-    })
-    return {"count": count}
+    notifications = await db.notifications.find(
+        active_notifications(user_id), {"readStatus": 1}
+    ).sort(NOTIFICATION_ORDER).limit(NOTIFICATION_LIMIT).to_list(NOTIFICATION_LIMIT)
+    return {"count": sum(not notification.get("readStatus", False) for notification in notifications)}
 
 @api_router.post("/notifications/{notification_id}/read")
 async def mark_notification_read(notification_id: str, current_user: dict = Depends(get_current_user)):
@@ -2445,7 +2513,7 @@ async def spin_wheel(current_user: dict = Depends(get_current_user)):
     
     # Notify on big wins
     if reward >= 50:
-        await db.notifications.insert_one({
+        await create_notification({
             "userId": user_id,
             "title": "🎉 Big Win!",
             "body": f"You won {reward} coins on Spin the Wheel!",
@@ -2621,15 +2689,10 @@ async def _resolve_game(game: dict) -> dict:
     winner = ranked[0]
     runner_up = ranked[1] if len(ranked) > 1 else None
     
-    # Reward split: pot is divided equally between winner and runner-up.
-    # If pot is odd, winner gets the extra coin.
+    # A duel pays both entries to the winner. Larger room games retain their split.
     pot = game["pot"]
-    if runner_up:
-        runner_share = pot // 2
-        winner_share = pot - runner_share
-    else:
-        winner_share = pot
-        runner_share = 0
+    runner_share = pot // 2 if len(ranked) > 2 else 0
+    winner_share = pot - runner_share
     
     # Mark placements on each player
     for idx, p in enumerate(ranked):
@@ -2655,14 +2718,15 @@ async def _resolve_game(game: dict) -> dict:
     
     # Award runner-up
     if runner_up:
-        await add_coins(runner_up["userId"], runner_share, "game_runnerup", f"Runner-up in {GAME_TYPES[game_type]['name']}")
+        if runner_share:
+            await add_coins(runner_up["userId"], runner_share, "game_runnerup", f"Runner-up in {GAME_TYPES[game_type]['name']}")
         await db.users.update_one(
             {"_id": ObjectId(runner_up["userId"])},
             {"$inc": {"pointsEarned": 5, "gameRunnerUps": 1}}
         )
     
     # Notify winner
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": winner["userId"],
         "title": "🏆 You Won!",
         "body": f"+{winner_share} coins · +10 points in {GAME_TYPES[game_type]['name']}",
@@ -2672,10 +2736,10 @@ async def _resolve_game(game: dict) -> dict:
     })
     # Notify runner-up
     if runner_up:
-        await db.notifications.insert_one({
+        await create_notification({
             "userId": runner_up["userId"],
             "title": "🥈 Runner-up!",
-            "body": f"+{runner_share} coins · +5 points in {GAME_TYPES[game_type]['name']}",
+            "body": (f"+{runner_share} coins · " if runner_share else "") + f"+5 points in {GAME_TYPES[game_type]['name']}",
             "type": "game",
             "createdAt": datetime.utcnow(),
             "readStatus": False
@@ -2698,7 +2762,7 @@ async def _resolve_game(game: dict) -> dict:
     )
     
     # Post system message to chat
-    rs_text = f" · 🥈 {runner_up['displayName']} +{runner_share}" if runner_up else ""
+    rs_text = f" · 🥈 {runner_up['displayName']} +{runner_share}" if runner_up and runner_share else ""
     await db.messages.insert_one({
         "roomId": game["roomId"],
         "senderId": "system",
@@ -2968,7 +3032,7 @@ async def send_coins(payload: SendCoinsPayload, current_user: dict = Depends(get
     })
 
     # Notify recipient
-    await db.notifications.insert_one({
+    await create_notification({
         "userId": payload.receiverId,
         "title": f"🪙 +{payload.amount} coins",
         "body": f"{current_user['displayName']} sent you {payload.amount} coins" + (f": {payload.message}" if payload.message else ""),
@@ -3152,7 +3216,7 @@ async def create_room_post(
             for fid in friend_ids
         ]
         if notifications:
-            await db.notifications.insert_many(notifications)
+            await create_notifications(notifications)
 
     return _serialize_post(post, user_id)
 
@@ -3413,6 +3477,7 @@ async def initialize_rooms():
 from routes import tournaments as _tournaments_router  # noqa: E402, F401
 from routes import leaderboard as _leaderboard_router  # noqa: E402, F401
 from routes import vip as _vip_router  # noqa: E402, F401
+from routes import razorpay_vip as _razorpay_vip_router  # noqa: E402, F401
 from routes import payments as _payments_router  # noqa: E402, F401
 
 # Include router
@@ -3442,6 +3507,30 @@ async def _ensure_indexes():
         )
     except Exception as e:
         print(f"[startup] profile_likes index warn: {e}")
+
+@app.on_event("startup")
+async def _initialize_notification_retention():
+    try:
+        await db.notifications.create_index(
+            [("userId", 1), *NOTIFICATION_ORDER], name="notifications_by_user_newest"
+        )
+        await db.notifications.create_index(
+            "createdAt", expireAfterSeconds=int(NOTIFICATION_MAX_AGE.total_seconds())
+        )
+        await db.notifications.delete_many({
+            "$or": [
+                {"createdAt": {"$lte": datetime.utcnow() - NOTIFICATION_MAX_AGE}},
+                *ROOM_JOIN_NOTIFICATION["$or"],
+            ],
+        })
+        async for recipient in db.notifications.aggregate([
+            {"$group": {"_id": "$userId", "count": {"$sum": 1}}},
+            {"$match": {"count": {"$gt": NOTIFICATION_LIMIT}}},
+        ]):
+            await trim_notifications(recipient["_id"])
+    except Exception:
+        logger.exception("Could not initialize notification retention")
+
 
 @app.on_event("startup")
 async def _backfill_default_avatars():
