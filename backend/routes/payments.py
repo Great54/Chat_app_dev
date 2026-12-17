@@ -27,22 +27,19 @@ from bson import ObjectId
 from fastapi import HTTPException, Depends, Request
 from pydantic import BaseModel, Field
 
-from emergentintegrations.payments.stripe.checkout import (
-    StripeCheckout,
-    CheckoutSessionResponse,
-    CheckoutStatusResponse,
-    CheckoutSessionRequest,
-)
-
 from server import api_router, db, get_current_user
 
 logger = logging.getLogger(__name__)
 
 
-def _stripe_for_request(request: Request) -> StripeCheckout:
+def _stripe_for_request(request: Request):
     api_key = os.environ.get("STRIPE_API_KEY", "")
     if not api_key:
         raise HTTPException(500, "Stripe is not configured on the server")
+    try:
+        from emergentintegrations.payments.stripe.checkout import StripeCheckout
+    except ModuleNotFoundError as error:
+        raise HTTPException(503, "Stripe integration is unavailable on this server") from error
     host_url = str(request.base_url).rstrip("/")
     webhook_url = f"{host_url}/api/webhook/stripe"
     return StripeCheckout(api_key=api_key, webhook_url=webhook_url)
@@ -130,6 +127,8 @@ async def create_vip_checkout(
     cancel_url = f"{origin}/payments/cancel"
 
     stripe = _stripe_for_request(request)
+    from emergentintegrations.payments.stripe.checkout import CheckoutSessionRequest
+
     req = CheckoutSessionRequest(
         amount=pkg["amount"],
         currency=pkg["currency"],
@@ -142,7 +141,7 @@ async def create_vip_checkout(
             "source": "vip_subscription",
         },
     )
-    session: CheckoutSessionResponse = await stripe.create_checkout_session(req)
+    session = await stripe.create_checkout_session(req)
 
     # Persist a pending transaction BEFORE returning the URL.
     await db.payment_transactions.insert_one(
@@ -176,7 +175,7 @@ async def get_payment_status(session_id: str, request: Request):
         raise HTTPException(404, "Unknown session")
 
     stripe = _stripe_for_request(request)
-    status_resp: CheckoutStatusResponse = await stripe.get_checkout_status(session_id)
+    status_resp = await stripe.get_checkout_status(session_id)
 
     # Idempotent — only grant VIP & mark processed exactly once.
     already_processed = bool(tx.get("processed"))

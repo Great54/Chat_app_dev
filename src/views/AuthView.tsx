@@ -1,3 +1,4 @@
+import { accountRequest, accountServerConfigured } from '../utils/accountApi';
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -14,7 +15,7 @@ import {
 } from 'lucide-react';
 
 export default function AuthView() {
-  const { login, signup, resetPassword } = useAuth();
+  const { login, signup } = useAuth();
 
   const [mode, setMode] = useState<'login' | 'signup' | 'forgot'>('login');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,6 +32,8 @@ export default function AuthView() {
 
   // Forgot password fields
   const [forgotInput, setForgotInput] = useState('');
+  const [codeSent, setCodeSent] = useState(false);
+  const [resetCode, setResetCode] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
 
   // Status feedback
@@ -38,52 +41,45 @@ export default function AuthView() {
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
-    e.preventDefault();
+  async function handleCredentials(event: React.FormEvent) {
+    event.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
+    const result = mode === 'login'
+      ? await login(userIdOrEmail, loginPassword)
+      : await signup(signupUsername, signupEmail, signupPassword);
+    setLoading(false);
+    if (!result.success) setErrorMsg(result.error || 'Please check your details and try again.');
+  }
 
-    setTimeout(() => {
-      const res = login(userIdOrEmail, loginPassword);
-      setLoading(false);
-      if (!res.success) {
-        setErrorMsg(res.error || 'Failed to login. Please check your credentials.');
-      }
-    }, 350);
-  };
-
-  const handleSignup = (e: React.FormEvent) => {
-    e.preventDefault();
+  async function handleForgotPassword(event: React.FormEvent) {
+    event.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
-
-    setTimeout(() => {
-      const res = signup(signupUsername, signupEmail, signupPassword);
-      setLoading(false);
-      if (!res.success) {
-        setErrorMsg(res.error || 'Failed to sign up.');
-      }
-    }, 400);
-  };
-
-  const handleForgotPassword = (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
-    setLoading(true);
-
-    setTimeout(() => {
-      const res = resetPassword(forgotInput, newPasswordInput || 'password123');
-      setLoading(false);
-      if (res.success) {
-        setSuccessMsg(res.message);
+    const email = forgotInput.trim().toLowerCase();
+    try {
+      if (!codeSent) {
+        await accountRequest('forgot-password', { email });
+        setCodeSent(true);
+        setSuccessMsg('If your account exists, check your email for a six-digit code.');
       } else {
-        setErrorMsg(res.message);
+        await accountRequest('reset-password', { email, token: resetCode.trim(), new_password: newPasswordInput });
+        setUserIdOrEmail(email);
+        setLoginPassword('');
+        setResetCode('');
+        setNewPasswordInput('');
+        setCodeSent(false);
+        setMode('login');
+        setSuccessMsg('Password updated. Sign in with your new password.');
       }
-    }, 350);
-  };
+    } catch (error) {
+      setErrorMsg(error instanceof Error ? error.message : 'Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   const fillDemoAccount = () => {
     setUserIdOrEmail('alex');
@@ -171,7 +167,7 @@ export default function AuthView() {
 
             {/* TAB 1: LOGIN */}
             {mode === 'login' && (
-              <form onSubmit={handleLogin} className="space-y-3.5">
+              <form onSubmit={handleCredentials} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     User ID or Username
@@ -237,13 +233,14 @@ export default function AuthView() {
                     <span className="font-medium">Remember me</span>
                   </label>
 
-                  <button
+                  {!accountServerConfigured && (                  <button
                     type="button"
                     onClick={fillDemoAccount}
                     className="text-xs text-teal-700 hover:text-teal-900 font-bold underline"
                   >
                     Quick Demo (alex)
                   </button>
+                  )}
                 </div>
 
                 {/* Prominent Teal / Coral CTA Button */}
@@ -260,7 +257,7 @@ export default function AuthView() {
 
             {/* TAB 2: SIGN UP */}
             {mode === 'signup' && (
-              <form onSubmit={handleSignup} className="space-y-3.5">
+              <form onSubmit={handleCredentials} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Username
@@ -344,20 +341,21 @@ export default function AuthView() {
                       Reset Password
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      Enter user ID or email to restore access
+                      {codeSent ? 'Enter the code from your email.' : 'Request a code at your account email.'}
                     </p>
                   </div>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    User ID or Email
+                    Account email
                   </label>
                   <div className="relative">
                     <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
-                      type="text"
-                      placeholder="e.g. alex or your email"
+                      type="email"
+                      readOnly={codeSent}
+                      placeholder="you@example.com"
                       value={forgotInput}
                       onChange={(e) => setForgotInput(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#FAF6F0] focus:bg-white border border-[#E3DACD] text-slate-900 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-3 focus:ring-teal-500/10 transition-all"
@@ -366,6 +364,13 @@ export default function AuthView() {
                   </div>
                 </div>
 
+                {codeSent && <>
+                <label className="block text-xs font-bold text-slate-700">
+                  Six-digit code
+                  <input value={resetCode} onChange={event => setResetCode(event.target.value)}
+                    inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required
+                    className="mt-1 block w-full rounded-xl border border-[#E3DACD] bg-[#FAF6F0] px-3 py-2.5" />
+                </label>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     New Password
@@ -375,6 +380,7 @@ export default function AuthView() {
                     <input
                       type="password"
                       placeholder="Enter new password"
+                      autoComplete="new-password" minLength={6} maxLength={72}
                       value={newPasswordInput}
                       onChange={(e) => setNewPasswordInput(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#FAF6F0] focus:bg-white border border-[#E3DACD] text-slate-900 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-3 focus:ring-teal-500/10 transition-all"
@@ -383,10 +389,14 @@ export default function AuthView() {
                   </div>
                 </div>
 
+                </>}
                 <div className="flex items-center gap-2.5 pt-1">
                   <button
-                    type="button"
+                    type="button" disabled={loading}
                     onClick={() => {
+                      setCodeSent(false);
+                      setResetCode('');
+                      setNewPasswordInput('');
                       setMode('login');
                       setErrorMsg(null);
                       setSuccessMsg(null);
@@ -400,7 +410,7 @@ export default function AuthView() {
                     disabled={loading}
                     className="flex-1 py-2.5 rounded-xl bg-[#0F172A] hover:bg-slate-800 text-white font-extrabold text-xs transition-all shadow-xs disabled:opacity-50"
                   >
-                    {loading ? 'Resetting...' : 'Update'}
+                    {loading ? 'Please wait…' : codeSent ? 'Reset password' : 'Send code'}
                   </button>
                 </div>
               </form>

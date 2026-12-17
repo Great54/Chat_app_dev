@@ -1,7 +1,7 @@
 import { Clipboard } from '@capacitor/clipboard';
 import { createId } from '../utils/createId';
 import { Capacitor } from '@capacitor/core';
-import React, { useEffect, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Gamepad2,
@@ -32,6 +32,8 @@ import {
 import GamePanel from '../components/GamePanel';
 import TournamentModal from '../components/TournamentModal';
 import { playWinSound, playMessageSound } from '../utils/sound';
+
+const ShelterRun = lazy(() => import('../components/ShelterRun'));
 
 export interface GameInfo {
   id: string;
@@ -189,6 +191,7 @@ interface GamingViewProps {
 
 export default function GamingView({ onSelectRoom }: GamingViewProps) {
   const { user, friends } = useAuth();
+  const [shelterRunOpen, setShelterRunOpen] = useState(false);
   const [activeGameType, setActiveGameType] = useState<GameInfo['gameType']>('higher_card');
   const [fixedEntry, setFixedEntry] = useState<number>();
   const [activeMiniGame, setActiveMiniGame] = useState<boolean>(false);
@@ -453,6 +456,19 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
         </div>
         <div role="region" tabIndex={0} aria-label="Available game cards"
           className="flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain pb-2 focus-visible:outline-2 focus-visible:outline-violet-400">
+          <article className="flex min-w-0 shrink-0 basis-[min(83%,19rem)] snap-start flex-col overflow-hidden rounded-2xl border border-indigo-300/30 bg-[#171a31] sm:basis-[44%] lg:basis-[calc((100%-1.5rem)/3)]">
+            <img src="/games/nightfall-arena.jpg" alt="" className="h-28 w-full object-cover" />
+            <div className="flex flex-1 flex-col gap-2 p-3">
+              <h3 className="text-base font-black tracking-wide text-white">Nightfall Arena</h3>
+              <p className="text-xs leading-relaxed text-indigo-100">Complete the challenges. Escape the darkness. Be the last survivor.</p>
+              <p className="text-xs font-bold text-indigo-200">Free to play · 10–40 players · Multiplayer survival</p>
+              <button type="button" onClick={() => setShelterRunOpen(true)} aria-label="Play Nightfall Arena"
+                className="mt-auto rounded-xl bg-indigo-300 p-2.5 text-sm font-bold text-slate-950">Play now</button>
+            </div>
+          </article>
+          {shelterRunOpen && <Suspense fallback={<p role="status" className="self-center text-sm text-teal-100">Loading arena…</p>}>
+            <ShelterRun userId={user.id} onClose={() => setShelterRunOpen(false)} />
+          </Suspense>}
           {AVAILABLE_GAMES.map((game) => (
             <article key={game.id}
               className="flex min-w-0 shrink-0 basis-[min(83%,19rem)] snap-start flex-col gap-3 rounded-2xl border border-white/10 bg-[#120f24] p-4 sm:basis-[44%] lg:basis-[calc((100%-1.5rem)/3)]">

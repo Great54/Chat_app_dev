@@ -340,3 +340,41 @@ Verify hosted checkout, webhook delivery, paid access and cancellation in
 Test mode before switching to the matching Live mode keys, plans and
 webhook. Merchant onboarding and settlement settings are managed in the
 Razorpay dashboard.
+
+### Android account recovery
+
+Set `VITE_AUTH_API_URL` to the HTTPS FastAPI origin before running
+`npm run sync:mobile`. Configure `RESEND_API_KEY`, `SENDER_EMAIL` (a verified
+sender), and a private production `SECRET_KEY` on the backend. The Android
+sign-in, sign-up, and email-code recovery routes then use the same backend
+accounts. Accounts from the local preview have no server record and need to
+register with the configured server.
+
+### Nightfall Arena
+
+Nightfall Arena uses the HTTPS account origin configured by `VITE_AUTH_API_URL`.
+The reverse proxy must pass WebSocket upgrades through to
+`/api/games/shelter-run`. Run one API worker for this in-memory match service.
+That worker supports multiple isolated matches. Restarting it clears active
+matches. Players can rejoin an active match with the same account within
+25 seconds of an interrupted connection.
+
+Desktop controls are WASD or arrows, Shift to sprint, Space to jump, C to
+crouch, E to interact, and Q/R to rotate the camera. On mobile, use the
+joystick and action buttons. There is no currency charge.
+
+### Deploy the backend on Render
+
+Create a Render Blueprint from this repository's `main` branch. It reads
+`render.yaml` and creates one WebSocket-capable FastAPI service on the free
+plan. Enter the MongoDB Atlas connection string as `MONGO_URL` in Render,
+and add the service's outbound IP ranges to the Atlas project access list.
+The Blueprint generates a signing secret for account tokens. The free plan
+can sleep when idle, and a restart clears in-progress matches.
+
+After deployment, open the service URL with `/api/health` appended. A healthy
+service returns `{"status":"ok"}` after checking MongoDB. Set
+`VITE_AUTH_API_URL` to the service's HTTPS origin before rebuilding Android.
+For recovery emails, add `RESEND_API_KEY` and a verified `SENDER_EMAIL` to
+the service environment. The Render dependency list excludes the optional
+Emergent Stripe package, which checkout loads only when Stripe is configured.

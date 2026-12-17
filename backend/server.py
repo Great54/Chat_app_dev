@@ -9,6 +9,10 @@ from pydantic import BaseModel, EmailStr, Field
 from passlib.context import CryptContext
 from jose import JWTError, jwt
 from bson import ObjectId
+from pymongo.errors import DuplicateKeyError
+import hashlib
+import hmac
+import secrets
 import os
 import logging
 from pathlib import Path
@@ -56,13 +60,9 @@ def pick_random_default_avatar() -> str:
 
 
 async def send_reset_otp_email(recipient_email: str, otp: str) -> bool:
-    """Send the 6-digit reset OTP via Resend. Returns True on success.
-
-    Falls back to logging the OTP when no RESEND_API_KEY is configured so the
-    dev experience never breaks.
-    """
+    """Send the six-digit recovery code via Resend."""
     if not RESEND_API_KEY:
-        logger.warning("RESEND_API_KEY not set — skipping email send, OTP logged only.")
+        logger.warning("Password recovery email delivery is unconfigured.")
         return False
 
     html = f"""
@@ -98,8 +98,8 @@ async def send_reset_otp_email(recipient_email: str, otp: str) -> bool:
         # resend SDK is sync — run in a thread so we don't block the event loop
         await asyncio.to_thread(resend.Emails.send, params)
         return True
-    except Exception as e:
-        logger.error(f"Resend send failed: {e}")
+    except Exception:
+        logger.error("Password recovery email delivery failed.")
         return False
 
 
@@ -749,9 +749,10 @@ async def _create_activity(
 
 @api_router.post("/auth/register", response_model=Token)
 async def register(user_data: UserRegister):
+    email = user_data.email.lower()
     # Check if user exists
     existing_user = await db.users.find_one({"$or": [
-        {"email": user_data.email},
+        {"email": email},
         {"username": user_data.username}
     ]})
     
@@ -761,7 +762,7 @@ async def register(user_data: UserRegister):
     # Create user
     hashed_password = get_password_hash(user_data.password)
     user_doc = {
-        "email": user_data.email,
+        "email": email,
         "password": hashed_password,
         "username": user_data.username,
         "displayName": user_data.displayName,
@@ -823,100 +824,67 @@ async def login(user_data: UserLogin):
     access_token = create_access_token({"sub": str(user["_id"])})
     return {"access_token": access_token, "token_type": "bearer"}
 
+def password_reset_digest(email: str, code: str) -> str:
+    return hmac.new(SECRET_KEY.encode(), f"reset:{email}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
 @api_router.post("/auth/forgot-password")
 async def forgot_password(request: ForgotPasswordRequest):
-    """
-    Request a password reset token. Sends the 6-digit code via Resend email.
-    Falls back to logging the token to the console if email service is
-    unavailable, so the flow keeps working in dev.
-    """
+    if not RESEND_API_KEY or SECRET_KEY == "your-secret-key-change-in-production":
+        raise HTTPException(status_code=503, detail="Password recovery email is currently unavailable.")
+
     email = request.email.lower().strip()
+    reply = {"message": "If an account with that email exists, a reset code has been sent."}
+    if not await db.users.find_one({"email": email}):
+        return reply
 
-    # Find user by email
-    user = await db.users.find_one({"email": email})
-
-    # Always return success to prevent email enumeration attacks
-    # But only generate token if user exists
-    if user:
-        # Generate 6-digit token
-        token = ''.join([str(random.randint(0, 9)) for _ in range(6)])
-
-        # Store token with 15 minute expiry
-        expiry = datetime.utcnow() + timedelta(minutes=15)
-
+    now = datetime.utcnow()
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    digest = password_reset_digest(email, code)
+    try:
         await db.password_reset_tokens.update_one(
-            {"email": email},
-            {
-                "$set": {
-                    "email": email,
-                    "token": token,
-                    "expiry": expiry,
-                    "used": False,
-                    "createdAt": datetime.utcnow()
-                }
-            },
-            upsert=True
+            {"_id": email, "createdAt": {"$lte": now - timedelta(minutes=1)}},
+            {"$set": {
+                "digest": digest,
+                "expiry": now + timedelta(minutes=15),
+                "attempts": 0,
+                "used": False,
+                "createdAt": now,
+            }},
+            upsert=True,
         )
+    except DuplicateKeyError:
+        return reply
 
-        # Send the reset code via email
-        emailed = await send_reset_otp_email(email, token)
+    if not await send_reset_otp_email(email, code):
+        await db.password_reset_tokens.delete_one({"_id": email, "digest": digest})
+    return reply
 
-        # Always log to server console as a safety net (helpful in dev)
-        logger.info("=" * 50)
-        logger.info(f"PASSWORD RESET TOKEN for {email}: {token} (emailed={emailed})")
-        logger.info(f"Token expires at: {expiry}")
-        logger.info("=" * 50)
-
-    return {"message": "If an account with that email exists, a reset token has been sent."}
 
 @api_router.post("/auth/reset-password")
 async def reset_password(request: ResetPasswordRequest):
-    """
-    Reset password using the token received via email.
-    """
     email = request.email.lower().strip()
-    token = request.token.strip()
+    code = request.token.strip()
     new_password = request.new_password
-    
-    # Validate password length
-    if len(new_password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters long")
-    
-    # Find the token
-    reset_record = await db.password_reset_tokens.find_one({
-        "email": email,
-        "token": token,
-        "used": False
-    })
-    
-    if not reset_record:
-        raise HTTPException(status_code=400, detail="Invalid or expired reset token")
-    
-    # Check if token is expired
-    if datetime.utcnow() > reset_record["expiry"]:
-        raise HTTPException(status_code=400, detail="Reset token has expired. Please request a new one.")
-    
-    # Find the user
-    user = await db.users.find_one({"email": email})
-    if not user:
-        raise HTTPException(status_code=400, detail="User not found")
-    
-    # Update the password
-    hashed_password = get_password_hash(new_password)
-    await db.users.update_one(
-        {"_id": user["_id"]},
-        {"$set": {"password": hashed_password}}
-    )
-    
-    # Mark token as used
-    await db.password_reset_tokens.update_one(
-        {"_id": reset_record["_id"]},
-        {"$set": {"used": True}}
-    )
-    
-    logger.info(f"Password reset successful for {email}")
-    
-    return {"message": "Password has been reset successfully. You can now login with your new password."}
+    if len(new_password) < 6 or len(new_password.encode()) > 72:
+        raise HTTPException(status_code=400, detail="Use at least 6 characters and at most 72 bytes.")
+
+    eligible = {"_id": email, "expiry": {"$gt": datetime.utcnow()}, "attempts": {"$lt": 5}, "used": False}
+    if len(code) == 6 and code.isascii() and code.isdecimal():
+        record = await db.password_reset_tokens.find_one_and_update(
+            {**eligible, "digest": password_reset_digest(email, code)},
+            {"$set": {"used": True}},
+        )
+        if record:
+            await db.users.update_one(
+                {"email": email},
+                {"$set": {"password": get_password_hash(new_password)}},
+            )
+            return {"message": "Password updated. Sign in with your new password."}
+
+    await db.password_reset_tokens.update_one(eligible, {"$inc": {"attempts": 1}})
+    raise HTTPException(status_code=400, detail="Invalid or expired reset code. Request a new code if needed.")
+
 
 @api_router.get("/auth/me", response_model=UserProfile)
 async def get_me(current_user: dict = Depends(get_current_user)):
@@ -3481,6 +3449,47 @@ from routes import razorpay_vip as _razorpay_vip_router  # noqa: E402, F401
 from routes import payments as _payments_router  # noqa: E402, F401
 
 # Include router
+from routes.shelter_run import ShelterRun
+
+shelter_run = ShelterRun()
+
+
+@api_router.websocket("/games/shelter-run")
+async def shelter_run_socket(socket: WebSocket):
+    await socket.accept()
+    try:
+        raw = await asyncio.wait_for(socket.receive_text(), timeout=5)
+        if len(raw) > 4096:
+            await socket.close(code=1008)
+            return
+        join = json.loads(raw)
+        claims = jwt.decode(join["token"], SECRET_KEY, algorithms=[ALGORITHM])
+        uid = claims["sub"]
+        companion = join["companion"]
+        if not isinstance(companion, str) or not companion or len(companion) > 64 or not companion.replace("-", "").isalnum():
+            raise ValueError("Invalid companion")
+        if not ObjectId.is_valid(uid):
+            raise ValueError("Invalid player")
+        account = await db.users.find_one({"_id": ObjectId(uid)}, {"displayName": 1})
+        if not account:
+            raise ValueError("Unknown player")
+    except WebSocketDisconnect:
+        return
+    except (ValueError, TypeError, KeyError, JWTError, TimeoutError):
+        await socket.close(code=1008)
+        return
+    await shelter_run.join(socket, uid, account.get("displayName") or "Player", companion)
+
+
+@api_router.get("/health")
+async def service_health():
+    try:
+        await asyncio.wait_for(db.command("ping"), timeout=3)
+    except Exception as error:
+        raise HTTPException(status_code=503, detail="Database unavailable") from error
+    return {"status": "ok"}
+
+
 app.include_router(api_router)
 
 # Static files (room thumbnails, etc.). Mounted under /api/static so the

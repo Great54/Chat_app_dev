@@ -1,3 +1,4 @@
+import { accountRequest, accountServerConfigured } from '../utils/accountApi';
 import { createId } from '../utils/createId';
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User, VipTier, Friend, Notification, CoinTransaction, Post, PostComment } from '../types';
@@ -113,10 +114,9 @@ interface AuthContextType {
   likeUserProfile: (targetUserId: string, targetName: string) => void;
   reportPost: (postId: string, reason: string, details?: string) => void;
   isAuthenticated: boolean;
-  login: (userIdOrEmail: string, password: string) => { success: boolean; error?: string };
-  signup: (username: string, email: string, password: string) => { success: boolean; error?: string };
+  login: (userIdOrEmail: string, password: string) => Promise<{ success: boolean; error?: string }>;
+  signup: (username: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
-  resetPassword: (userIdOrEmail: string, newPassword?: string) => { success: boolean; message: string };
 }
 
 const FRIEND_BOOK_PREFIX = 'genc_friends:';
@@ -291,7 +291,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const [soundEnabled, setSoundEnabledState] = useState(areSoundsEnabled());
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem('genc_is_authenticated') === 'true';
+    return localStorage.getItem(accountServerConfigured ? 'genc_server_authenticated' : 'genc_is_authenticated') === 'true';
   });
 
   useEffect(() => {
@@ -659,10 +659,41 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     playNotificationSound();
   };
 
-  const login = (userIdOrEmail: string, password: string) => {
+  async function signInWithServer(path: 'login' | 'register', body: object) {
+    try {
+      const { access_token } = await accountRequest<{ access_token: string }>(path, body);
+      const profile = await accountRequest<User>('me', undefined, access_token);
+      const saved = loadLocalProfile(profile.id);
+      const nextUser = {
+        ...INITIAL_USER,
+        ...profile,
+        ...saved,
+        id: profile.id,
+        email: profile.email,
+        username: profile.username,
+        photoUrl: saved?.photoUrl || profile.photoUrl || '/avatars/default-1-panda.png',
+        bio: saved?.bio ?? profile.bio ?? '',
+        welcomeTourPending: saved ? saved.welcomeTourPending : path === 'register',
+      };
+      saveLocalProfile(nextUser);
+      sessionStorage.setItem('genc_arena_access_token', access_token);
+      localStorage.setItem('genc_server_authenticated', 'true');
+      setUser(nextUser);
+      setIsAuthenticated(true);
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: error instanceof Error ? error.message : 'Account server is unavailable.' };
+    }
+  }
+
+  const login = async (userIdOrEmail: string, password: string) => {
     const trimmedId = userIdOrEmail.trim();
     if (!trimmedId || !password.trim()) {
       return { success: false, error: 'Please enter your User ID/username and password.' };
+    }
+
+    if (accountServerConfigured) {
+      return signInWithServer('login', { identifier: trimmedId, password });
     }
 
     try {
@@ -681,28 +712,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (matched.user) {
           setUser(loadLocalProfile(matched.user.id) ?? matched.user);
         }
+      } else if (trimmedId.toLowerCase() === 'alex' && password === 'password123') {
+        setUser(loadLocalProfile(INITIAL_USER.id) ?? INITIAL_USER);
       } else {
-        // Fallback for default account or any test credentials
-        if (['alex', 'user-me'].includes(trimmedId.toLowerCase())) {
-          setUser(loadLocalProfile(INITIAL_USER.id) ?? INITIAL_USER);
-        } else if (
-          trimmedId.toLowerCase() === user.username.toLowerCase() ||
-          trimmedId.toLowerCase() === user.email.toLowerCase()
-        ) {
-          // Keep current user
-        } else {
-          // Initialize fresh user account profile with entered user ID
-          const newUser: User = {
-            ...INITIAL_USER,
-            id: `user-${Date.now()}`,
-            username: trimmedId.toLowerCase().replace(/\s+/g, '_'),
-            displayName: trimmedId,
-            welcomeTourPending: true,
-            email: `${trimmedId.toLowerCase().replace(/\s+/g, '')}@genc.app`,
-          };
-          setUser(newUser);
-          localStorage.setItem('genc_user', JSON.stringify(newUser));
-        }
+        return { success: false, error: 'No local account found. Please sign up first.' };
       }
 
       localStorage.setItem('genc_is_authenticated', 'true');
@@ -710,13 +723,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       playWinSound();
       return { success: true };
     } catch {
-      localStorage.setItem('genc_is_authenticated', 'true');
-      setIsAuthenticated(true);
-      return { success: true };
+      return { success: false, error: 'Could not read the local account.' };
     }
   };
 
-  const signup = (username: string, email: string, password: string) => {
+  const signup = async (username: string, email: string, password: string) => {
     const cleanUser = username.trim();
     const cleanEmail = email.trim();
     const cleanPass = password.trim();
@@ -729,6 +740,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
     if (cleanPass.length < 4) {
       return { success: false, error: 'Password must be at least 4 characters long.' };
+    }
+
+    if (accountServerConfigured) {
+      return signInWithServer('register', {
+        username: cleanUser.toLowerCase().replace(/\s+/g, '_'),
+        displayName: cleanUser,
+        email: cleanEmail.toLowerCase(),
+        password: cleanPass,
+      });
     }
 
     const newUser: User = {
@@ -776,35 +796,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const logout = () => {
     setPaidVip(null);
     localStorage.removeItem('genc_is_authenticated');
+    localStorage.removeItem('genc_server_authenticated');
+    sessionStorage.removeItem('genc_arena_access_token');
     setIsAuthenticated(false);
-  };
-
-  const resetPassword = (userIdOrEmail: string, newPassword = 'password123') => {
-    const cleanInput = userIdOrEmail.trim();
-    if (!cleanInput) {
-      return { success: false, message: 'Please enter your User ID or email.' };
-    }
-
-    try {
-      const accounts: any[] = JSON.parse(localStorage.getItem('genc_accounts') || '[]');
-      const idx = accounts.findIndex(
-        (acc) =>
-          (acc.username && acc.username.toLowerCase() === cleanInput.toLowerCase()) ||
-          (acc.email && acc.email.toLowerCase() === cleanInput.toLowerCase())
-      );
-      if (idx !== -1) {
-        accounts[idx].password = newPassword;
-        localStorage.setItem('genc_accounts', JSON.stringify(accounts));
-        return { success: true, message: `Password reset successfully! You can now log in with your new password.` };
-      }
-    } catch {
-      // ignore
-    }
-
-    return {
-      success: true,
-      message: `Password reset instructions sent to ${cleanInput}. Temporary access password set to: ${newPassword}`,
-    };
   };
 
   const activeCollection = user.collection && expireCollection(user.collection);
@@ -849,7 +843,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         login,
         signup,
         logout,
-        resetPassword,
       }}
     >
       {children}
