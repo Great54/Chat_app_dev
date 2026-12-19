@@ -9,7 +9,7 @@ import ShelterArenaScene, { houses, type ArenaSnapshot } from './ShelterArenaSce
 const challenges: Record<string, [string, string]> = {
   shelter: ['Find shelter', 'Stand inside any house when the timer expires.'],
   'blue-door': ['Find the blue door', 'Enter the house marked with the blue door.'],
-  upstairs: ['Go upstairs', 'Use Interact beside the highlighted house’s staircase.'],
+  upstairs: ['Go upstairs', 'Walk up the stairs on the left inside the marked house.'],
   key: ['Find the key', 'Collect the plaza key. Interact at the marked door to unlock it, then enter.'],
   hide: ['Hide from the Watcher', 'Crouch and interact beside the wardrobe inside a house.'],
   cross: ['Cross the street', 'Crouch across the road to avoid detection. Reach the south side.'],
@@ -39,6 +39,8 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   const companion = selection && companions.includes(selection) ? selection : companions[0];
 
   const [turn, setTurn] = useState(0);
+  const [zoom, setZoom] = useState(5.25);
+  const adjustZoom = (delta:number) => setZoom(value=>Math.min(7,Math.max(0,value+delta)));
   const [camera, setCamera] = useState(0);
   const [snapshot, setSnapshot] = useState<ArenaSnapshot | null>(null);
   const [mode, setMode] = useState<"live" | "bots">("live");
@@ -47,7 +49,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   const [crouch, setCrouch] = useState(false);
   const [sprint, setSprint] = useState(false);
   const [settings, setSettings] = useState(false);
-  const [quality, setQuality] = useState<'standard' | 'low'>('standard');
+  const [quality, setQuality] = useState<'standard' | 'low' | 'high'>('standard');
   const [sound, setSound] = useState(true);
   const [spectator, setSpectator] = useState(0);
   const [stick, setStick] = useState({ x: 0, y: 0 });
@@ -185,6 +187,59 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     return () => window.clearInterval(timer);
   }, [phase, currentRound, sound]);
 
+  useEffect(()=>{
+    if (mode==='bots' && snapshot && snapshot.phase!=='finished') send(settings ? 'pause' : 'resume');
+  },[settings,mode,phase]);
+  const playing = phase === 'round' || phase === 'chase';
+  const watched = snapshot?.players.find(player=>player.id===subject);
+  const target = snapshot && houses[snapshot.target];
+  const destination = snapshot && watched && target && (
+    snapshot.challenge === 'still' ? null :
+    snapshot.challenge === 'plaza' || (snapshot.challenge === 'key' && !watched.key) ? {x:0,z:0} :
+    snapshot.challenge === 'cross' ? {x:watched.x,z:7} :
+    snapshot.challenge === 'escape' ? {x:0,z:0} :
+    {x:target.x,z:target.z+4});
+  const nearby = self && houses.find(h=>Math.hypot(self.x-h.x,self.z-h.z-4)<1.7);
+  const interaction = self?.hidden ? 'Leave hiding' : nearby ? 'Door' :
+    snapshot?.challenge==='key' && !self?.key ? 'Pick up' : crouch ? 'Hide' : 'Interact';
+
+  const lastSound = useRef({ x:0, z:0, doors:'', remaining:-1, step:0, growl:0 });
+  useEffect(()=>{
+    const ctx=audio.current;
+    if (!ctx || !sound || !watched || !snapshot || !playing) return;
+    const previous=lastSound.current;
+    const now=ctx.currentTime;
+    function note(frequency:number, end:number, duration:number, volume:number) {
+      if (!ctx) return;
+      const oscillator=ctx.createOscillator();
+      const gain=ctx.createGain();
+      oscillator.type='triangle';
+      oscillator.frequency.setValueAtTime(frequency,now);
+      oscillator.frequency.exponentialRampToValueAtTime(end,now+duration);
+      gain.gain.setValueAtTime(volume,now);
+      gain.gain.exponentialRampToValueAtTime(.0001,now+duration);
+      oscillator.connect(gain).connect(ctx.destination);
+      oscillator.start(now);
+      oscillator.stop(now+duration);
+    }
+    const doors=snapshot.doors.join();
+    if (previous.doors && previous.doors!==doors) note(310,55,.32,.12);
+    if (Math.hypot(watched.x-previous.x,watched.z-previous.z)>.08 && !watched.jump && now>previous.step) {
+      note(115,36,.11,.07);
+      previous.step=now+(sprint ? .22 : .34);
+    }
+    const distance=Math.hypot(watched.x-snapshot.monster.x,watched.z-snapshot.monster.z);
+    if (distance<9 && now>previous.growl) {
+      note(77,26,.65,.18/(1+distance));
+      previous.growl=now+.75;
+    }
+    if (snapshot.remaining!==previous.remaining && snapshot.remaining!==null) {
+      if (snapshot.remaining<=5) note(740,590,.18,.06);
+      if (snapshot.remaining%2===0) note([110,130.81,103.83,98][snapshot.remaining/2%4],82,2,.024);
+    }
+    Object.assign(previous,{x:watched.x,z:watched.z,doors,remaining:snapshot.remaining});
+  },[snapshot,watched,playing,sound,sprint]);
+
   function join() {
     if (!connection || !companion || inventoryError) return;
     if (sound && typeof AudioContext !== 'undefined') {
@@ -222,23 +277,23 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
 
   return <dialog ref={dialog} aria-labelledby="nightfall-title"
     onCancel={event => { event.preventDefault(); leaveMatch(); onClose(); }}
-    className="m-auto max-h-[96dvh] w-[calc(100%-1rem)] max-w-5xl overflow-y-auto rounded-3xl border border-indigo-300/25 bg-[#101322] p-3 text-white backdrop:bg-black/85 sm:p-5">
+    className={`nightfall-screen ${playing ? 'in-round' : ''} bg-[#101322] text-white backdrop:bg-black/85`}>
     <header className="flex items-center justify-between gap-3">
       <h2 id="nightfall-title" className="text-xl font-black tracking-wide sm:text-2xl">Nightfall Arena</h2>
       <div className="flex gap-1">
         <button type="button" onClick={() => setSettings(value => !value)} aria-expanded={settings}
-          className="rounded-xl px-3 py-2 text-sm font-bold hover:bg-white/10">Settings</button>
+          className="rounded-xl px-3 py-2 text-sm font-bold hover:bg-white/10">{settings ? 'Resume' : 'Settings'}</button>
         <button type="button" onClick={() => { leaveMatch(); onClose(); }} aria-label="Close Nightfall Arena" className="rounded-xl bg-white/10 p-2"><X size={20} /></button>
       </div>
     </header>
-    {settings && <div className="mt-2 flex flex-wrap items-center gap-4 rounded-xl bg-white/10 p-3 text-sm">
+    {settings && <div className="night-settings relative z-30 mt-2 flex flex-wrap items-center gap-4 rounded-xl bg-slate-800 p-3 text-sm">
       <label className="flex items-center gap-2">Graphics
-        <select value={quality} onChange={event => setQuality(event.target.value as 'standard' | 'low')} className="rounded-md bg-slate-800 p-1">
-          <option value="standard">Standard</option><option value="low">Low</option>
+        <select value={quality} onChange={event => setQuality(event.target.value as 'standard' | 'low' | 'high')} className="rounded-md bg-slate-800 p-1">
+          <option value="standard">Medium</option><option value="high">High</option><option value="low">Low</option>
         </select>
       </label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={sound} onChange={event => setSound(event.target.checked)} /> Arena audio</label>
-      {attempt > 0 && <span className="text-xs text-indigo-200">Online rounds keep running while settings are open.</span>}
+      {attempt > 0 && <span className="text-xs text-indigo-200">{mode==='bots' ? 'Practice paused.' : 'Live rounds keep running while settings are open.'}</span>}
     </div>}
     {!attempt ? <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_16rem]">
       <div className="space-y-3">
@@ -287,7 +342,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
           <ol className="mt-2 max-h-44 list-decimal space-y-1 overflow-y-auto pl-5 text-sm">
             {ranking.map(player => <li key={player.id}>{player.name} · {companionName(player.companion)} · {seconds(player.survived ?? snapshot.elapsed)} · {player.completed} completed</li>)}
           </ol>
-        </div> : <div className={`flex flex-wrap items-center justify-between gap-2 rounded-xl p-3 ${phase === 'chase' || (snapshot.remaining ?? 9) <= 5 ? 'bg-rose-950 ring-1 ring-rose-500' : 'bg-white/10'}`}>
+        </div> : <div className={`night-objective flex items-center justify-between gap-2 rounded-xl p-3 ${phase === 'chase' || (snapshot.remaining ?? 9) <= 5 ? 'bg-rose-950 ring-1 ring-rose-500' : 'bg-white/10'}`}>
           <div><strong>Round {snapshot.round + 1} · {phase === 'chase' ? 'Watcher sweep' : title}</strong>
             <p className="text-sm text-indigo-100">{eliminated ? `Eliminated · ${challenges[self.failed ?? '']?.[0] ?? self.failed ?? 'Spectating'}`
               : phase === 'chase' ? self?.safe ? 'Protected this round.' : 'The Watcher is hunting. Keep moving.' : rule}</p>
@@ -296,7 +351,17 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
             <p className="text-xs text-indigo-200">{alive.length}/{snapshot.players.length} survivors</p>
           </div>
         </div>}
-        {phase !== 'finished' && <ShelterArenaScene snapshot={snapshot} subject={subject} angle={camera} quality={quality} />}
+        {phase !== 'finished' && <ShelterArenaScene snapshot={snapshot} subject={subject} angle={camera} quality={quality} zoom={zoom}
+          onRotate={delta=>setCamera(value=>value+delta)} onZoom={adjustZoom} />}
+        {playing && watched && <aside className="night-map" aria-label="Arena map">
+          {houses.map(h=><i key={h.name} style={{left:50+h.x*2+'%',top:50+h.z*2+'%'}} />)}
+          {snapshot.players.filter(p=>p.alive).map(p=><b key={p.id} style={{left:50+p.x*2+'%',top:50+p.z*2+'%',background:p.id===subject?'white':'#5eead4'}} />)}
+          <b style={{left:50+snapshot.monster.x*2+'%',top:50+snapshot.monster.z*2+'%',background:'#ff4562'}} />
+          {destination && <>
+            <em style={{left:50+destination.x*2+'%',top:50+destination.z*2+'%'}}>◆</em>
+            <span style={{transform:`rotate(${Math.atan2(destination.x-watched.x,watched.z-destination.z)+camera}rad)`}}>↑</span>
+          </>}
+        </aside>}
         {phase === 'lobby' && <ul aria-label="Waiting players" className="grid max-h-32 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-4">
           {snapshot.players.map(player => <li key={player.id} className="flex items-center gap-2 rounded-lg bg-white/5 p-1.5 text-xs">
             <img src={companionPortrait(player.companion as CharmId)} alt="" className="size-8 object-contain" />
@@ -305,8 +370,8 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
         </ul>}
         {phase !== 'lobby' && phase !== 'finished' && (eliminated ?
           <button type="button" onClick={() => setSpectator(index => index + 1)} disabled={alive.length < 2}
-            className="flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"><Eye size={16} /> Spectate {alive.length ? alive[spectator % alive.length].name : ''} · Next camera</button>
-          : <div className="flex flex-wrap items-center justify-between gap-3">
+            className="night-spectate flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"><Eye size={16} /> Spectate {alive.length ? alive[spectator % alive.length].name : ''} · Next camera</button>
+          : <div className="night-controls">
             <div aria-label="Movement joystick" className="relative size-20 touch-none rounded-full border border-indigo-300/40 bg-black/25"
               onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); placeStick(event); }}
               onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) placeStick(event); }}
@@ -314,17 +379,19 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
               <span className="pointer-events-none absolute left-1/2 top-1/2 size-8 -translate-1/2 rounded-full bg-indigo-200"
                 style={{ marginLeft: stick.x * 21, marginTop: stick.y * 21 }} />
             </div>
-            <div className="flex flex-wrap gap-1.5 text-xs font-bold">
+            <div className="flex max-w-[58vw] flex-wrap justify-end gap-1.5 text-xs font-bold">
+              <button type="button" aria-label="Zoom in" onClick={()=>adjustZoom(-1.5)}>＋</button>
+              <button type="button" aria-label="Zoom out" onClick={()=>adjustZoom(1.5)}>−</button>
               <button type="button" aria-label="Rotate camera left" onClick={() => setCamera(value => value - Math.PI / 4)} className="rounded-lg bg-white/10 p-2"><RotateCcw size={16} /></button>
               <button type="button" aria-label="Rotate camera right" onClick={() => setCamera(value => value + Math.PI / 4)} className="rounded-lg bg-white/10 p-2"><RotateCw size={16} /></button>
               <button type="button" onClick={() => setSprint(value => !value)} aria-pressed={sprint} className="flex items-center gap-1 rounded-lg bg-white/10 p-2 aria-pressed:bg-indigo-700"><Footprints size={15} /> Sprint</button>
               <button type="button" onClick={() => setCrouch(value => !value)} aria-pressed={crouch} className="rounded-lg bg-white/10 p-2 aria-pressed:bg-indigo-700">Crouch</button>
               <button type="button" onClick={() => send('jump')} className="rounded-lg bg-white/10 p-2">Jump</button>
-              <button type="button" onClick={() => send('interact')} className="flex items-center gap-1 rounded-lg bg-indigo-700 p-2"><DoorOpen size={15} /> Interact</button>
+              <button type="button" onClick={() => send('interact')} className="flex items-center gap-1 rounded-lg bg-indigo-700 p-2"><DoorOpen size={15} /> {interaction}</button>
             </div>
             <div className="w-full text-xs text-indigo-100">
               <label className="flex items-center gap-2">Stamina <progress max={100} value={self?.stamina ?? 100} className="h-2 accent-indigo-300" /></label>
-              <p className="mt-1">WASD or arrows · Shift sprint · Space jump · C crouch · E interact · Q/R camera</p>
+              <p className="mt-1 hidden md:block">WASD or arrows · Shift sprint · Space jump · C crouch · E interact · Q/R camera</p>
               {self?.key && <p>Key collected.</p>}
               {self?.spotted && <p className="text-rose-300">The Watcher spotted you crossing.</p>}
               {snapshot.target !== undefined && ['upstairs', 'key', 'blue-door', 'symbol'].includes(snapshot.challenge) && <p>Target: {houses[snapshot.target].name}</p>}

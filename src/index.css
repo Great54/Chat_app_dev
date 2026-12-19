@@ -1145,3 +1145,47 @@
     to { opacity: 1; transform: perspective(700px) rotateX(0) scale(1); }
   }
 }
+
+.nightfall-screen {
+  margin: 0;
+  width: 100vw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: max(1rem,env(safe-area-inset-top)) 1rem max(1rem,env(safe-area-inset-bottom));
+  background: radial-gradient(ellipse at 60% 15%,#263957,#101322 70%);
+  isolation: isolate;
+}
+.nightfall-screen > * { max-width: 64rem; margin-inline: auto; }
+.nightfall-screen .arena-world { height: 52dvh; }
+.nightfall-screen.in-round { overflow: hidden; }
+.in-round .arena-world { position:absolute; inset:0; height:100%; border-radius:0; z-index:-1; }
+.in-round header, .night-objective, .night-controls, .night-spectate, .in-round > div > button:last-child {
+  background: #0a1326db;
+  backdrop-filter: blur(12px);
+  border: 1px solid #b0daff30;
+  border-radius: 1rem;
+  padding: .5rem .8rem;
+}
+.in-round header { display:flex; margin-right:0; width:fit-content; }
+.in-round header h2 { display:none; }
+.in-round > div > button:last-child { position:absolute; left:1rem; top:max(1rem,env(safe-area-inset-top)); }
+.night-objective { position:absolute; top:calc(max(1rem,env(safe-area-inset-top)) + 4rem); left:1rem; right:1rem; margin:auto; max-width:38rem; }
+.night-objective p { font-size:.8rem; }
+.night-objective .tabular-nums { font-size:1.4rem; color:#ffe19b; }
+.night-controls,.night-spectate { position:absolute; bottom:max(1rem,env(safe-area-inset-bottom)); left:1rem; right:1rem; margin:auto; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; max-width:60rem; gap:.25rem; }
+.night-controls { background:linear-gradient(transparent,#0b1126c9); border:0; backdrop-filter:none; pointer-events:none; }
+.night-controls button,.night-controls [aria-label="Movement joystick"] { pointer-events:auto; background:#121f39db; border:1px solid #addefc73; border-radius:2rem; min-width:2.5rem; min-height:2.5rem; touch-action:none; }
+.night-controls button[aria-pressed=true] {background:#395ac2}
+.night-map {position:absolute;right:1rem;top:calc(max(1rem,env(safe-area-inset-top)) + 11rem);width:6rem;aspect-ratio:1;border-radius:50%;background:#101b2fd9;border:1px solid #bae6fd66;pointer-events:none}
+.night-map > * { position:absolute;translate:-50% -50%; }
+.night-map i {width:17%;height:17%;background:#60778d;border-radius:2px}
+.night-map b {width:5px;height:5px;border-radius:50%}
+.night-map em,.night-map span {color:#ffdc7c;font-style:normal}
+.night-map span {left:-1.5rem;top:50%;font-size:1.8rem}
+@media(max-height:540px) {
+  .night-map {top:5rem;width:4rem}
+  .night-objective {top:.5rem;left:8rem;right:10rem}
+  .night-controls p {display:none}
+  .in-round header {padding:.1rem}
+}
