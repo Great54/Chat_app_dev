@@ -1,3 +1,4 @@
+import shopCatalog from '../../backend/shop-catalog.json';
 import { orchidCompanions, orchidItems, tidalCompanions, tidalItems, solarCompanions, solarItems } from './chestCatalog';
 import { createId } from './createId';
 
@@ -151,21 +152,11 @@ interface MysteryBox {
   image: string;
   price: number;
   coins: number;
-  charms: readonly [CharmId, ...CharmId[]];
-  items: readonly [InlayId, ...InlayId[]];
+  charms: readonly CharmId[];
+  items: readonly InlayId[];
 }
 
-export const MYSTERY_BOXES: readonly MysteryBox[] = [
-  { id: 'orchid', name: 'Orchid Cache', image: '/shop/orchid.png', price: 35, coins: 20,
-    charms: ['princess', 'pussInBoots', ...catalogIds(orchidCompanions)],
-    items: ['moon', 'rose', 'heart', 'brightHeart', ...catalogIds(orchidItems)] },
-  { id: 'tidal', name: 'Tidal Casket', image: '/shop/tidal.png', price: 75, coins: 45,
-    charms: ['dragon', 'horse', 'doraemon', ...catalogIds(tidalCompanions)],
-    items: ['moon', 'star', 'heart', 'yellowHeart', ...catalogIds(tidalItems)] },
-  { id: 'solar', name: 'Solar Reliquary', image: '/shop/solar.png', price: 120, coins: 80,
-    charms: ['santa', 'naruto', ...catalogIds(solarCompanions)],
-    items: ['sun', 'crown', 'brightHeart', 'yellowHeart', ...catalogIds(solarItems)] },
-];
+export const MYSTERY_BOXES = shopCatalog as readonly MysteryBox[];
 
 export const BOX_ODDS = { charm: 45, item: 30, coins: 25 };
 export type BoxReward =

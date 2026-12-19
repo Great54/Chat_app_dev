@@ -186,10 +186,11 @@ const INITIAL_COMMUNITY_MATCHES: PrivateMatchInstance[] = [
 ];
 
 interface GamingViewProps {
+  onOpenCollection?: () => void;
   onSelectRoom?: (roomId: string) => void;
 }
 
-export default function GamingView({ onSelectRoom }: GamingViewProps) {
+export default function GamingView({ onSelectRoom, onOpenCollection }: GamingViewProps) {
   const { user, friends } = useAuth();
   const [shelterRunOpen, setShelterRunOpen] = useState(false);
   const [activeGameType, setActiveGameType] = useState<GameInfo['gameType']>('higher_card');
@@ -467,7 +468,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
             </div>
           </article>
           {shelterRunOpen && <Suspense fallback={<p role="status" className="self-center text-sm text-teal-100">Loading arena…</p>}>
-            <ShelterRun userId={user.id} onClose={() => setShelterRunOpen(false)} />
+            <ShelterRun userId={user.id} onOpenCollection={onOpenCollection} onClose={() => setShelterRunOpen(false)} />
           </Suspense>}
           {AVAILABLE_GAMES.map((game) => (
             <article key={game.id}

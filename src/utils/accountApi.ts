@@ -9,7 +9,7 @@ export async function accountRequest<T>(path: string, body?: object, token?: str
 
 export async function serverRequest<T>(path: string, body?: object, token = accountToken(), method = body ? 'POST' : 'GET'): Promise<T> {
   if (!backendOrigin || !backendOrigin.startsWith('https://')) {
-    throw new Error('Account recovery requires a configured HTTPS account server.');
+    throw new Error('A configured HTTPS account server is required.');
   }
   const headers = new Headers();
   if (body) headers.set('Content-Type', 'application/json');
@@ -29,7 +29,7 @@ export async function serverRequest<T>(path: string, body?: object, token = acco
 
 
 export function accountToken() {
-  return sessionStorage.getItem('genc_arena_access_token') ?? undefined;
+  return sessionStorage.getItem('genc_account_access_token') ?? sessionStorage.getItem('genc_arena_access_token') ?? undefined;
 }
 
 export function serverSocket(path: string) {

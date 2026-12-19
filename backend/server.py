@@ -3514,6 +3514,7 @@ from routes import payments as _payments_router  # noqa: E402, F401
 
 # Include router
 from routes.shelter_run import ShelterRun
+from routes.arena_inventory import owned_companions
 
 shelter_run = ShelterRun(db.nightfall_checkpoints)
 
@@ -3555,9 +3556,12 @@ async def shelter_run_socket(socket: WebSocket):
             raise ValueError("Invalid companion")
         if not ObjectId.is_valid(uid):
             raise ValueError("Invalid player")
-        account = await db.users.find_one({"_id": ObjectId(uid)}, {"displayName": 1})
+        account = await db.users.find_one({"_id": ObjectId(uid)}, {"displayName": 1, "arenaCompanions": 1})
         if not account:
             raise ValueError("Unknown player")
+        if companion not in owned_companions(account):
+            await socket.close(code=1008, reason="Select a companion owned by your account.")
+            return
     except WebSocketDisconnect:
         return
     except (ValueError, TypeError, KeyError, JWTError, TimeoutError):

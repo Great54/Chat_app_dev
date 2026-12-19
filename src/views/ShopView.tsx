@@ -1,3 +1,4 @@
+import { createId } from '../utils/createId';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, Coins, Sparkles, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -23,6 +24,8 @@ export default function ShopView() {
   const pack = user.scratchPack;
   const pending = pack && pack.revealed.length < pack.rewards.length ? pack : undefined;
   const [error, setError] = useState('');
+  const [buying, setBuying] = useState(false);
+  const purchase = useRef<{ boxId: string; id: string }>();
   const collection = user.collection ?? EMPTY_COLLECTION;
   const featured = collection.featuredCharm;
   const ownedInlays = [...itemStacks(collection.inlays)];
@@ -38,10 +41,21 @@ export default function ShopView() {
     if (rewardBox && rewardDialog.current && !rewardDialog.current.open) rewardDialog.current.showModal();
   }, [rewardBox]);
 
-  function openBox(boxId: string) {
-    const opened = buyMysteryBox(boxId);
-    setError(opened ? '' : 'You don’t have enough coins to open this box.');
-    if (opened) setActivePackId(opened.id);
+  async function openBox(boxId: string) {
+    if (buying) return;
+    if (purchase.current?.boxId !== boxId) purchase.current = { boxId, id: createId() };
+    setBuying(true);
+    setError('');
+    try {
+      const opened = await buyMysteryBox(boxId, purchase.current.id);
+      purchase.current = undefined;
+      if (opened) setActivePackId(opened.id);
+      else setError('You don’t have enough coins to open this box.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not open the box.');
+    } finally {
+      setBuying(false);
+    }
   }
 
   return (
@@ -101,7 +115,7 @@ export default function ShopView() {
                     className="rounded-lg border border-violet-100 bg-violet-50 px-3 py-2 text-xs font-bold text-violet-900 hover:bg-violet-100">
                     View rewards
                   </button>
-                  <button type="button" disabled={Boolean(pending) || user.coins < box.price}
+                  <button type="button" disabled={buying || Boolean(pending) || user.coins < box.price}
                     aria-label={`Open ${box.name} for ${box.price} coins`}
                     onClick={() => openBox(box.id)}
                     className="w-full rounded-xl border border-current px-3 py-2.5 text-sm font-bold hover:bg-violet-50 disabled:cursor-not-allowed disabled:opacity-50"

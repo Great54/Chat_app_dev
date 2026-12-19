@@ -1,3 +1,4 @@
+import { accountServerConfigured } from '../utils/accountApi';
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
 import { Coins, Sparkles } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,11 +9,19 @@ import { playWinSound } from '../utils/sound';
 const wheelColors = ['#f9dc91', '#e0d2ff', '#f8cbd7', '#bfebdf', '#f9d1ad', '#cbdafa', '#eed4f1', '#c9ebe9'];
 const wheelGradient = `conic-gradient(from -22.5deg, ${wheelColors.map((color, index) => `${color} ${index * 45}deg ${(index + 1) * 45}deg`).join(', ')})`;
 
+function spinDay(now = new Date()) {
+  return accountServerConfigured
+    ? [now.getUTCFullYear(), now.getUTCMonth() + 1, now.getUTCDate()].join('-')
+    : localSpinDay(now);
+}
+
 export default function DailyLuckySpin() {
   const { user, claimDailySpin } = useAuth();
   const headingId = useId();
-  const [day, setDay] = useState(localSpinDay);
+  const [day, setDay] = useState(spinDay);
   const [spin, setSpin] = useState<{ prize: number; sequence: number } | null>(null);
+  const [requesting, setRequesting] = useState(false);
+  const [error, setError] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [storageRevision, setStorageRevision] = useState(0);
   const timer = useRef<number | undefined>(undefined);
@@ -25,8 +34,10 @@ export default function DailyLuckySpin() {
     function refreshDay() {
       window.clearTimeout(midnightTimer);
       const now = new Date();
-      setDay(localSpinDay(now));
-      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+      setDay(spinDay(now));
+      const midnight = accountServerConfigured
+        ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1))
+        : new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
       midnightTimer = window.setTimeout(refreshDay, midnight.getTime() - now.getTime() + 50);
     }
     function refreshUsage(event: StorageEvent) {
@@ -44,9 +55,19 @@ export default function DailyLuckySpin() {
 
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
-  function spinWheel() {
-    if (spinning) return;
-    const prize = claimDailySpin();
+  async function spinWheel() {
+    if (spinning || requesting) return;
+    setRequesting(true);
+    setError('');
+    let prize;
+    try {
+      prize = await claimDailySpin();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Could not spin the wheel.');
+      return;
+    } finally {
+      setRequesting(false);
+    }
     if (prize === null) {
       setStorageRevision((revision) => revision + 1);
       return;
@@ -70,14 +91,14 @@ export default function DailyLuckySpin() {
           <Sparkles aria-hidden="true" size={22} className="text-violet-700" /> Daily Lucky Spin
         </h2>
         <p className="text-sm text-slate-700">Win <strong>10–250 coins</strong> every spin. One free spin every day.</p>
-        <button type="button" onClick={spinWheel} disabled={spinning || available === 0}
+        <button type="button" onClick={spinWheel} disabled={spinning || requesting || available === 0}
           className="rounded-xl bg-violet-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-violet-800 disabled:cursor-default disabled:bg-violet-100 disabled:text-violet-800">
-          {spinning ? 'Spinning…' : available ? 'Spin for free' : 'Come back tomorrow for more spins'}
+          {spinning || requesting ? 'Spinning…' : available ? 'Spin for free' : 'Come back tomorrow for more spins'}
         </button>
         <p role="status" className="min-h-5 text-sm font-bold text-emerald-800">
-          {revealed && spin ? `You won ${spin.prize} coins!` : ''}
+          {error || (revealed && spin ? `You won ${spin.prize} coins!` : '')}
         </p>
-        <p className="text-xs text-slate-600">Free spins reset at local midnight.</p>
+        <p className="text-xs text-slate-600">Free spins reset at {accountServerConfigured ? 'midnight UTC' : 'local midnight'}.</p>
       </div>
 
       <div className="relative mx-auto w-fit pt-2" aria-hidden="true">

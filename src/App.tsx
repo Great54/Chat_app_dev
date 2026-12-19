@@ -23,6 +23,7 @@ function AppInner() {
 
 function AuthenticatedApp() {
   const { user, isInteractionBlocked, updateProfile } = useAuth();
+  const [openCompanions, setOpenCompanions] = useState(false);
   const [activeTab, setActiveTab] = useState<TabType>('rooms');
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
@@ -46,6 +47,7 @@ function AuthenticatedApp() {
 
   const handleTabChange = (tab: TabType) => {
     setActiveRoomId(null);
+    setOpenCompanions(false);
     setActiveTab(tab);
   };
 
@@ -65,10 +67,11 @@ function AuthenticatedApp() {
           <div className="animate-fadeIn">
             {activeTab === 'rooms' && <RoomsView onSelectRoom={handleSelectRoom} />}
             {activeTab === 'leaderboard' && <LeaderboardView onOpenDm={handleOpenDm} />}
-            {activeTab === 'gaming' && <GamingView onSelectRoom={handleSelectRoom} />}
+            {activeTab === 'gaming' && <GamingView onSelectRoom={handleSelectRoom} onOpenCollection={() => { handleTabChange('profile'); setOpenCompanions(true); }} />}
             {activeTab === 'shop' && <ShopView />}
             {activeTab === 'profile' && (
               <ProfileView
+                openCompanions={openCompanions}
                 onOpenShop={() => handleTabChange('shop')}
                 onOpenDm={handleOpenDm}
               />

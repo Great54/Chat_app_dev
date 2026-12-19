@@ -100,11 +100,13 @@ Android `versionCode` for each update. Keep the upload key outside Git.
 - Server accounts, editable profile fields, room chat history, and the online
   notification inbox use MongoDB. Foreground notifications appear as in-app
   banners. Chat, inbox events, and Nightfall updates use WebSockets.
-- The primary client still keeps some features on-device, including coins,
-  collections, companion gifts, and local boards and private messages. Preview
+- The primary client still keeps some features on-device, including
+  companion gifts, equipped items, local boards and private messages. Online
+  mystery chests and daily spins use the server coin balance. Preview
   accounts need to register separately once the server is configured.
-- Nightfall Arena has free entry and requires 10–40 ready players. It lets
-  players choose any available companion, including ones they do not own.
+- Nightfall Arena has free entry and requires 10–40 ready players. Players can
+  select companions awarded to their account by the server shop. Only
+  server-recorded rewards qualify for online matches.
   Desktop controls are WASD or arrows, Shift to sprint, Space to jump, C to
   crouch, E to interact, and Q/R to rotate. Mobile uses a joystick and buttons.
 - The app presents memberships as **Coming soon**. Payment routes remain in

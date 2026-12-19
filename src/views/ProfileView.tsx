@@ -36,11 +36,12 @@ import ChangeAvatarModal from '../components/ChangeAvatarModal';
 import { DEFAULT_PROFILE_COVER, getProfileCover, prepareProfileCover } from '../utils/profileCovers';
 
 interface ProfileViewProps {
+  openCompanions?: boolean;
   onOpenShop?: () => void;
   onOpenDm?: (recipient: { id: string; name: string; photoUrl?: string }) => void;
 }
 
-export default function ProfileView({ onOpenDm, onOpenShop }: ProfileViewProps = {}) {
+export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: ProfileViewProps = {}) {
   const {
     user,
     getProfileStats,
@@ -72,8 +73,12 @@ export default function ProfileView({ onOpenDm, onOpenShop }: ProfileViewProps =
   const [vipModalOpen, setVipModalOpen] = useState(false);
   const [changeAvatarOpen, setChangeAvatarOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'posts' | 'friends' | 'charms' | 'items' | 'transactions' | 'blocked'>(
-    'posts'
+    openCompanions ? 'charms' : 'posts'
   );
+
+  useEffect(() => {
+    if (openCompanions) profileTabs.current?.scrollIntoView({ block: 'start' });
+  }, [openCompanions]);
 
   // Friends & DM state inside profile
   const [newFriendName, setNewFriendName] = useState('');

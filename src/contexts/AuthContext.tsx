@@ -1,3 +1,4 @@
+import { openAccountChest } from '../utils/arenaInventory';
 import { watchNotifications } from '../utils/liveNotifications';
 import { accountRequest, accountServerConfigured, accountToken, serverRequest } from '../utils/accountApi';
 import { createId } from '../utils/createId';
@@ -96,8 +97,8 @@ interface AuthContextType {
   addCoins: (amount: number, description: string, type?: CoinTransaction['type']) => boolean;
   customizeAura: (auraType: User['auraType'], auraColor: string) => void;
   showPaidVip: (tier: VipTier, paidThrough: number | null) => void;
-  claimDailySpin: () => number | null;
-  buyMysteryBox: (boxId: string) => ScratchPack | null;
+  claimDailySpin: () => Promise<number | null>;
+  buyMysteryBox: (boxId: string, requestId: string) => Promise<ScratchPack | null>;
   revealScratchCard: (packId: string, index: number) => void;
   toggleMute: () => void;
   markNotificationsAsRead: () => void;
@@ -411,8 +412,18 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setUser((prev) => ({ ...prev, auraType, auraColor }));
   };
 
-  const claimDailySpin = (): number | null => {
+  const claimDailySpin = async (): Promise<number | null> => {
     const current = loadLocalProfile(user.id) ?? user;
+    if (accountServerConfigured) {
+      const award = await serverRequest<{ coins: number; prize: number; day: string }>('shop/daily-spin', {});
+      setUser(previous => previous.id === user.id
+        ? { ...previous, coins: award.coins, dailySpin: { day: award.day, count: 1 } } : previous);
+      setTransactions(previous => [{
+        id: createId(), userId: user.id, amount: award.prize, type: 'daily_spin',
+        description: 'Daily Lucky Spin reward', createdAt: 'Just now',
+      }, ...previous]);
+      return award.prize;
+    }
     const day = localSpinDay();
     if (!spinsRemaining(current.dailySpin, day)) return null;
 
@@ -435,7 +446,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return prize;
   };
 
-  const buyMysteryBox = (boxId: string): ScratchPack | null => {
+  const buyMysteryBox = async (boxId: string, requestId: string): Promise<ScratchPack | null> => {
     const current = loadLocalProfile(user.id) ?? user;
     const pending = current.scratchPack;
     if (pending && pending.revealed.length < pending.rewards.length) {
@@ -444,11 +455,31 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
 
     const box = MYSTERY_BOXES.find((entry) => entry.id === boxId);
-    if (!box || current.coins < box.price) return null;
-    const { collection, rewards } = openMysteryBox(box, current.collection ?? EMPTY_COLLECTION);
-    const scratchPack: ScratchPack = { id: createId(), boxName: box.name, rewards, revealed: [] };
-    const coinsWon = rewards.reduce((sum, reward) => reward.kind === 'coins' ? sum + reward.amount : sum, 0);
-    const nextUser = { ...current, coins: current.coins - box.price + coinsWon, collection, scratchPack };
+    if (!box) return null;
+    let collection = current.collection ?? EMPTY_COLLECTION;
+    let scratchPack: ScratchPack;
+    let balance: number;
+    if (accountServerConfigured) {
+      const receipt = await openAccountChest(boxId, requestId);
+      const copies = new Map([...collection.inlays, ...receipt.copies].map(copy => [copy.copyId, copy]));
+      collection = expireCollection({ ...collection, charms: [...new Set([...collection.charms, ...receipt.charms])], inlays: [...copies.values()] });
+      scratchPack = {
+        id: receipt.id, boxName: receipt.boxName, revealed: [],
+        rewards: receipt.rewards.map(reward => reward.kind === 'coins' && reward.duplicate
+          ? { ...reward, duplicate: CHARMS[reward.duplicate as CharmId]?.name ?? reward.duplicate }
+          : reward),
+      };
+      balance = receipt.coins;
+    } else {
+      if (current.coins < box.price) return null;
+      const opened = openMysteryBox(box, collection);
+      collection = opened.collection;
+      scratchPack = { id: requestId, boxName: box.name, rewards: opened.rewards, revealed: [] };
+      balance = current.coins - box.price + opened.rewards.reduce(
+        (sum, reward) => reward.kind === 'coins' ? sum + reward.amount : sum, 0);
+    }
+    const coinsWon = scratchPack.rewards.reduce((sum, reward) => reward.kind === 'coins' ? sum + reward.amount : sum, 0);
+    const nextUser = { ...current, coins: balance, collection, scratchPack };
     saveLocalProfile(nextUser);
     setUser(nextUser);
 
@@ -467,7 +498,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       type: 'box_reward',
       description: `Coins from ${box.name}`,
     };
-    setTransactions((previous) => coinsWon ? [payout, purchase, ...previous] : [purchase, ...previous]);
+    setTransactions(previous => previous.some(entry => entry.id === purchase.id)
+      ? previous : coinsWon ? [payout, purchase, ...previous] : [purchase, ...previous]);
     return scratchPack;
   };
 
@@ -692,6 +724,8 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const { access_token } = await accountRequest<{ access_token: string }>(path, body);
       const profile = await accountRequest<User & { bannerUrl?: string }>('me', undefined, access_token);
+      const inventory = await serverRequest<{ charms: CharmId[]; spinDay?: string }>('shop/arena-inventory', undefined, access_token)
+        .catch(() => undefined);
       const saved = loadLocalProfile(profile.id);
       const nextUser = {
         ...INITIAL_USER,
@@ -704,10 +738,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         photoUrl: profile.photoUrl || '/avatars/default-1-panda.png',
         coverUrl: profile.bannerUrl ?? undefined,
         bio: profile.bio ?? '',
+        coins: profile.coins,
+        dailySpin: inventory?.spinDay ? { day: inventory.spinDay, count: 1 } : undefined,
+        collection: inventory
+          ? { ...(saved?.collection ?? EMPTY_COLLECTION), charms: [...new Set([...(saved?.collection?.charms ?? []), ...inventory.charms])] }
+          : saved?.collection,
         welcomeTourPending: saved ? saved.welcomeTourPending : path === 'register',
       };
       saveLocalProfile(nextUser);
-      sessionStorage.setItem('genc_arena_access_token', access_token);
+      sessionStorage.setItem('genc_account_access_token', access_token);
       localStorage.setItem('genc_server_authenticated', 'true');
       setUser(nextUser);
       setIsAuthenticated(true);
@@ -829,6 +868,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setServerInbox(undefined);
     localStorage.removeItem('genc_is_authenticated');
     localStorage.removeItem('genc_server_authenticated');
+    sessionStorage.removeItem('genc_account_access_token');
     sessionStorage.removeItem('genc_arena_access_token');
     setIsAuthenticated(false);
   };

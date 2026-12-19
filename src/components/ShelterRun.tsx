@@ -1,10 +1,11 @@
+import { useAuth } from '../contexts/AuthContext';
+import { fetchArenaInventory } from '../utils/arenaInventory';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { DoorOpen, Eye, Footprints, RotateCcw, RotateCw, X } from 'lucide-react';
-import { shelterRunConnection } from '../utils/accountApi';
+import { accountServerConfigured, shelterRunConnection } from '../utils/accountApi';
 import { CHARMS, companionPortrait, type CharmId } from '../utils/mysteryShop';
 import ShelterArenaScene, { houses, type ArenaSnapshot } from './ShelterArenaScene';
 
-const companions = Object.keys(CHARMS) as CharmId[];
 const challenges: Record<string, [string, string]> = {
   shelter: ['Find shelter', 'Stand inside any house when the timer expires.'],
   'blue-door': ['Find the blue door', 'Enter the house marked with the blue door.'],
@@ -26,8 +27,17 @@ function companionName(id: string) {
   return CHARMS[id as CharmId]?.name ?? 'Companion';
 }
 
-export default function ShelterRun({ userId, onClose }: { userId: string; onClose: () => void }) {
-  const [companion, setCompanion] = useState<CharmId>('dragon');
+export default function ShelterRun({ userId, onClose, onOpenCollection }: {
+  userId: string; onClose: () => void; onOpenCollection?: () => void;
+}) {
+  const { user } = useAuth();
+  const [remoteCompanions, setRemoteCompanions] = useState<CharmId[]>();
+  const [inventoryError, setInventoryError] = useState('');
+  const [inventoryRevision, setInventoryRevision] = useState(0);
+  const [selection, setCompanion] = useState<CharmId>();
+  const companions = (accountServerConfigured ? remoteCompanions : user.collection?.charms) ?? [];
+  const companion = selection && companions.includes(selection) ? selection : companions[0];
+
   const [turn, setTurn] = useState(0);
   const [camera, setCamera] = useState(0);
   const [snapshot, setSnapshot] = useState<ArenaSnapshot | null>(null);
@@ -69,12 +79,24 @@ export default function ShelterRun({ userId, onClose }: { userId: string; onClos
     };
   }, []);
 
+  useEffect(() => {
+    if (!connection) return;
+    let disposed = false;
+    setInventoryError('');
+    fetchArenaInventory().then(inventory => {
+      if (!disposed) setRemoteCompanions(inventory.charms.filter(id => Object.prototype.hasOwnProperty.call(CHARMS, id)));
+    }).catch(error => {
+      if (!disposed) setInventoryError(error instanceof Error ? error.message : 'Could not load your companions.');
+    });
+    return () => { disposed = true; };
+  }, [userId, inventoryRevision, Boolean(connection)]);
+
   function send(message: string) {
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(message);
   }
 
   useEffect(() => {
-    if (!attempt) return;
+    if (!attempt || !companion) return;
     const config = shelterRunConnection();
     if (!config) return;
     const active = new WebSocket(config.url);
@@ -163,6 +185,7 @@ export default function ShelterRun({ userId, onClose }: { userId: string; onClos
   }, [phase, currentRound, sound]);
 
   function join() {
+    if (!connection || !companion || inventoryError) return;
     if (sound && typeof AudioContext !== 'undefined') {
       audio.current ??= new AudioContext();
       void audio.current.resume();
@@ -218,22 +241,32 @@ export default function ShelterRun({ userId, onClose }: { userId: string; onClos
     </div>}
     {!attempt ? <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_16rem]">
       <div className="space-y-3">
-        <p className="text-sm text-slate-200">Choose any companion. Follow each round’s challenge and stay out of the Watcher’s reach. Free entry for 10–40 players.</p>
-        <label className="block text-sm font-bold">Playable companion
+        <p className="text-sm text-slate-200">Follow each round’s challenge and stay out of the Watcher’s reach. Free entry for 10–40 players.</p>
+        {companion && <label className="block text-sm font-bold">Playable companion
           <select value={companion} onChange={event => setCompanion(event.target.value as CharmId)}
             className="mt-1 block w-full rounded-xl bg-[#252740] p-3">
             {companions.map(id => <option key={id} value={id}>{CHARMS[id].name}</option>)}
           </select>
-        </label>
-        <button type="button" disabled={!connection} onClick={join}
-          className="rounded-xl bg-violet-300 px-4 py-2.5 font-bold text-slate-950 disabled:opacity-40">Join matchmaking</button>
-        {!connection && <p className="text-xs text-slate-300">Sign in through the configured game server to join multiplayer.</p>}
+        </label>}
+        {inventoryError ? <p role="alert" className="text-sm text-rose-200">{inventoryError} <button type="button"
+          onClick={() => setInventoryRevision(value => value + 1)} className="underline">Retry</button></p>
+          : connection && !remoteCompanions ? <p role="status" className="text-sm">Loading your companions…</p>
+          : !companion && <p className="text-sm text-indigo-100">You need to collect a companion before entering Nightfall Arena.</p>}
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={!connection || !companion || !!inventoryError} onClick={join}
+            className="rounded-xl bg-violet-300 px-4 py-2.5 font-bold text-slate-950 disabled:opacity-40">Join Matchmaking</button>
+          {onOpenCollection && <button type="button" onClick={onOpenCollection}
+            className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-bold">View companion collection</button>}
+        </div>
+        {!connection && <p className="text-xs text-slate-300">{accountServerConfigured
+          ? 'Your account session is unavailable. Sign out and sign back into GenC Vibez.'
+          : 'Online matches are unavailable in the local preview.'}</p>}
       </div>
-      <div className="space-y-2 text-center">
+      {companion && <div className="space-y-2 text-center">
         <ShelterArenaScene preview={companion} angle={turn} quality={quality} />
         <button type="button" onClick={() => setTurn(value => value + Math.PI / 4)}
           className="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold">Rotate companion</button>
-      </div>
+      </div>}
     </div> : <div className="mt-3 space-y-3">
       {error ? <div role="alert" className="rounded-xl bg-rose-950 p-3">
         <p>{error}</p><button type="button" onClick={join} className="mt-2 rounded-lg bg-white/15 px-3 py-2">Reconnect</button>
