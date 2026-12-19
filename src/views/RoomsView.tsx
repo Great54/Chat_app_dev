@@ -228,7 +228,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
       </div>
 
       {/* Rooms Grid - Borderless, Smooth Shadow Elevation */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 items-start gap-2.5 sm:gap-4">
         {filteredRooms.map((room) => {
           const isFav = favoriteRoomIds.includes(room.id);
           const isPeeking = peekingRoomId === room.id;
@@ -244,11 +244,11 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
           return (
             <div
               key={room.id}
-              className="group bg-white rounded-3xl overflow-hidden transition-all duration-300 flex flex-col justify-between relative shadow-sm hover:shadow-xl cursor-pointer"
+              className="group min-w-0 bg-white rounded-2xl sm:rounded-3xl overflow-hidden transition-all duration-300 flex flex-col justify-between relative shadow-sm hover:shadow-xl cursor-pointer"
               onClick={() => onSelectRoom(room.id)}
             >
               {/* Room Banner Area */}
-              <div className="relative h-40 bg-slate-100 overflow-hidden">
+              <div className="relative h-28 sm:h-40 bg-slate-100 overflow-hidden">
                 {room.roomBanner ? (
                   <img
                     src={room.roomBanner}
@@ -266,7 +266,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                     e.stopPropagation();
                     toggleFavorite(room.id);
                   }}
-                  className="absolute top-3 right-3 p-2 rounded-2xl bg-white/90 backdrop-blur-md text-slate-700 hover:text-amber-500 transition-all active:scale-90 shadow-sm"
+                  className="absolute top-2 right-2 p-1.5 sm:top-3 sm:right-3 sm:p-2 rounded-2xl bg-white/90 backdrop-blur-md text-slate-700 hover:text-amber-500 transition-all active:scale-90 shadow-sm"
                   title="Bookmark Room"
                 >
                   <Star
@@ -275,44 +275,44 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                 </button>
 
                 {/* Category & Scene Badge - Borderless */}
-                <div className="absolute top-3 left-3 flex items-center gap-1.5">
-                  <span className="px-3 py-1 rounded-full bg-white/95 backdrop-blur-md text-[10px] font-black text-purple-700 shadow-sm">
+                <div className="absolute left-2 right-11 top-2 flex min-w-0 items-center gap-1.5 sm:left-3 sm:right-12 sm:top-3">
+                  <span className="truncate px-1.5 py-1 sm:px-3 rounded-full bg-white/95 backdrop-blur-md text-[10px] font-black text-purple-700 shadow-sm">
                     {room.roomCategory}
                   </span>
-                  <span className="px-3 py-1 rounded-full bg-amber-500 text-white text-[10px] font-black shadow-sm flex items-center gap-1">
+                  <span className="px-3 py-1 rounded-full bg-amber-500 text-white text-[10px] font-black shadow-sm hidden md:flex items-center gap-1">
                     <SceneIcon className="w-3 h-3" />
                     <span>{meta.scene}</span>
                   </span>
                 </div>
 
                 {/* Room Title in banner */}
-                <div className="absolute bottom-3 left-3 right-3 text-white">
-                  <h3 className="font-black text-lg drop-shadow tracking-tight">
+                <div className="absolute bottom-2 left-2 right-2 sm:bottom-3 sm:left-3 sm:right-3 text-white">
+                  <h3 className="break-words font-black text-sm leading-tight drop-shadow tracking-tight sm:text-lg">
                     #{room.roomName}
                   </h3>
                 </div>
               </div>
 
               {/* Content Body */}
-              <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-3">
-                <p className="text-xs text-slate-600 line-clamp-2 leading-relaxed">
+              <div className="min-w-0 p-2.5 sm:p-5 flex-1 flex flex-col justify-between gap-2 sm:gap-3">
+                <p className="min-h-8 text-[11px] text-slate-600 line-clamp-2 leading-4 sm:text-xs">
                   {room.roomDescription}
                 </p>
 
                 {/* Dynamic Stats Row - Borderless */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] sm:pt-2 sm:text-xs">
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 font-bold text-slate-700">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                       {room.currentUserCount}/{room.maxCapacity} live
                     </span>
-                    <span className="text-slate-300">•</span>
-                    <span className="text-[11px] font-bold text-purple-700 bg-purple-100/80 px-2 py-0.5 rounded-full">
+                    <span className="hidden lg:block text-slate-300">•</span>
+                    <span className="hidden lg:block text-[11px] font-bold text-purple-700 bg-purple-100/80 px-2 py-0.5 rounded-full">
                       {meta.vibeTag}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1 text-[11px] text-slate-400 font-medium">
+                  <div className="hidden sm:flex items-center gap-1 text-[11px] text-slate-500 font-medium">
                     <MessageCircle className="w-3.5 h-3.5 text-slate-400" />
                     <span>{meta.chatRate}</span>
                   </div>
@@ -322,7 +322,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                 {isPeeking && (
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="p-3 rounded-2xl bg-slate-50 animate-fadeIn space-y-2 shadow-inner"
+                    className="min-w-0 p-1.5 sm:p-3 rounded-xl bg-slate-50 animate-fadeIn space-y-2 shadow-inner"
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-black text-slate-800 flex items-center gap-1">
@@ -355,24 +355,28 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                 )}
 
                 {/* Bottom Actions */}
-                <div className="flex items-center justify-between gap-2 pt-1">
+                <div className="grid grid-cols-2 gap-1.5 pt-1 sm:gap-2">
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
                       setPeekingRoomId(isPeeking ? null : room.id);
                     }}
-                    className="px-3 py-2 rounded-2xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs"
+                    aria-label={isPeeking ? 'Hide Peek' : 'Peek Inside'}
+                    aria-expanded={isPeeking}
+                    className="min-h-11 min-w-0 justify-center px-1 sm:px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition-colors flex items-center gap-1.5 shadow-xs"
                   >
-                    <Eye className="w-3.5 h-3.5" />
-                    <span>{isPeeking ? 'Hide Peek' : 'Peek Inside'}</span>
+                    <Eye className="hidden sm:block w-3.5 h-3.5 shrink-0" />
+                    <span className="sm:hidden">{isPeeking ? 'Hide' : 'Peek'}</span>
+                    <span className="hidden sm:inline">{isPeeking ? 'Hide Peek' : 'Peek Inside'}</span>
                   </button>
 
                   <button
-                    onClick={() => onSelectRoom(room.id)}
-                    className="flex-1 py-2.5 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-105 active:scale-[0.98] text-white text-xs font-black transition-all shadow-sm shadow-purple-600/25 flex items-center justify-center gap-1.5"
+                    onClick={(event) => { event.stopPropagation(); onSelectRoom(room.id); }}
+                    aria-label="Enter Room"
+                    className="min-h-11 min-w-0 px-1 py-2.5 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-105 active:scale-[0.98] text-white text-xs font-black transition-all shadow-sm shadow-purple-600/25 flex items-center justify-center gap-1.5"
                   >
-                    <span>Enter Room</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <span>Enter<span className="hidden sm:inline"> Room</span></span>
+                    <ArrowRight className="hidden sm:block w-3.5 h-3.5 shrink-0" />
                   </button>
                 </div>
               </div>

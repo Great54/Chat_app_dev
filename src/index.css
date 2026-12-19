@@ -1189,3 +1189,21 @@
   .night-controls p {display:none}
   .in-round header {padding:.1rem}
 }
+
+.nightfall-screen.in-round {touch-action:none;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+.night-map {background:linear-gradient(90deg,transparent 45%,#76849650 45% 55%,transparent 55%),linear-gradient(transparent 45%,#76849650 45% 55%,transparent 55%),#101b2fe6}
+.night-map strong {font-size:12px;transform-origin:center; text-shadow:0 1px 3px black}
+@media(prefers-reduced-motion:no-preference){
+ .night-objective,.night-results {animation:night-arrive .42s ease-out}
+ @keyframes night-arrive {from {opacity:0;translate:0 -12px}}
+}
+.night-count,.night-out {position:absolute;left:50%;top:42%;translate:-50% -50%;pointer-events:none;color:#fff2ba;font-size:4rem;text-shadow:0 4px 18px #000;z-index:3}
+.night-out {font-size:1rem;background:#28152eee;padding:.7rem 1rem;border-radius:1rem;white-space:nowrap;animation:night-exit 2.3s forwards}
+@keyframes night-exit {75%{opacity:1}100%{opacity:0}}
+@media(prefers-reduced-motion:no-preference){.night-count {animation:night-arrive .32s ease-out}}
+.in-round .arena-world {max-width:none}
+.in-round .night-settings {max-height:65dvh;overflow:auto;touch-action:pan-y}
+@media(orientation:landscape) and (max-height:500px){
+ .night-objective{top:max(.4rem,env(safe-area-inset-top));left:25%;right:24%;padding:.3rem .6rem;font-size:.78rem}
+ .night-controls{bottom:max(.25rem,env(safe-area-inset-bottom));left:max(.25rem,env(safe-area-inset-left));right:max(.25rem,env(safe-area-inset-right))}
+}

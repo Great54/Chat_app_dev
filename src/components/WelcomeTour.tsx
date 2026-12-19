@@ -42,9 +42,15 @@ export default function WelcomeTour({ onNavigate, onClose }: {
     onNavigate(steps[next].tab);
   }
 
+  function dismissTour() {
+    // Release the native modal before React removes it from the page.
+    dialog.current?.close();
+    onClose();
+  }
+
   return (
     <dialog ref={dialog} aria-labelledby={titleId} aria-describedby={descriptionId}
-      onCancel={event => { event.preventDefault(); onClose(); }}
+      onCancel={event => { event.preventDefault(); dismissTour(); }}
       className="fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+5rem)] top-auto m-auto w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-3xl border border-violet-200 bg-white text-slate-900 shadow-2xl backdrop:bg-slate-950/40">
       <div className="h-1.5 bg-gradient-to-r from-violet-500 via-fuchsia-500 to-amber-300"
         role="progressbar" aria-label="Tour progress" aria-valuemin={0} aria-valuenow={index + 1} aria-valuemax={steps.length}
@@ -54,7 +60,7 @@ export default function WelcomeTour({ onNavigate, onClose }: {
           <span className="inline-flex items-center gap-2 text-sm font-bold text-violet-800">
             <Compass size={18} aria-hidden="true" /> Welcome tour <span>{index + 1}/{steps.length}</span>
           </span>
-          <button type="button" onClick={onClose} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-100">
+          <button type="button" onClick={dismissTour} className="min-h-11 rounded-lg px-3 text-sm font-semibold text-slate-600 hover:bg-slate-100">
             Skip tour
           </button>
         </div>
@@ -65,7 +71,7 @@ export default function WelcomeTour({ onNavigate, onClose }: {
             className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-sm font-bold text-violet-900 hover:bg-violet-50">
             <ArrowLeft size={16} aria-hidden="true" /> Back
           </button>}
-          <button type="button" onClick={lastStep ? onClose : () => goTo(index + 1)}
+          <button type="button" onClick={lastStep ? dismissTour : () => goTo(index + 1)}
             className="ml-auto inline-flex min-h-11 items-center gap-2 rounded-xl bg-violet-700 px-4 text-sm font-bold text-white hover:bg-violet-800">
             {lastStep ? 'Finish tour' : 'Next'} {!lastStep && <ArrowRight size={16} aria-hidden="true" />}
           </button>
