@@ -36,6 +36,7 @@ SECRET_KEY = os.environ.get('SECRET_KEY', 'your-secret-key-change-in-production'
 if os.getenv("RENDER") == "true" and len(os.environ.get("SECRET_KEY", "")) < 32:
     raise RuntimeError("Configure a private SECRET_KEY of at least 32 characters before deploying.")
 ALGORITHM = "HS256"
+USERNAME_COLLATION = {"locale": "en", "strength": 2}
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
@@ -218,9 +219,9 @@ class Token(BaseModel):
 
 class ForgotPasswordRequest(BaseModel):
     email: EmailStr
+    username: str | None = None
 
-class ResetPasswordRequest(BaseModel):
-    email: EmailStr
+class ResetPasswordRequest(ForgotPasswordRequest):
     token: str
     new_password: str
 
@@ -795,21 +796,16 @@ async def _create_activity(
 @api_router.post("/auth/register", response_model=Token)
 async def register(user_data: UserRegister):
     email = user_data.email.lower()
-    # Check if user exists
-    existing_user = await db.users.find_one({"$or": [
-        {"email": email},
-        {"username": user_data.username}
-    ]})
-    
-    if existing_user:
-        raise HTTPException(status_code=400, detail="Email or username already registered")
+    username = user_data.username.strip().lower()
+    if not username:
+        raise HTTPException(status_code=422, detail="Username is required.")
     
     # Create user
     hashed_password = get_password_hash(user_data.password)
     user_doc = {
         "email": email,
         "password": hashed_password,
-        "username": user_data.username,
+        "username": username,
         "displayName": user_data.displayName,
         "photoUrl": pick_random_default_avatar(),
         "bio": "",
@@ -823,7 +819,10 @@ async def register(user_data: UserRegister):
         "createdAt": datetime.utcnow()
     }
     
-    result = await db.users.insert_one(user_doc)
+    try:
+        result = await db.users.insert_one(user_doc)
+    except DuplicateKeyError as error:
+        raise HTTPException(status_code=400, detail="Username already registered.") from error
     
     # Create token
     access_token = create_access_token({"sub": str(result.inserted_id)})
@@ -833,14 +832,12 @@ async def register(user_data: UserRegister):
 @api_router.post("/auth/login", response_model=Token)
 async def login(user_data: UserLogin):
     identifier = user_data.identifier.strip()
-    # Look up user by email OR username (case-insensitive email)
-    user = await db.users.find_one({
-        "$or": [
-            {"email": identifier.lower()},
-            {"email": identifier},
-            {"username": identifier},
-        ]
-    })
+    user = await db.users.find_one({"username": identifier.lower()}, collation=USERNAME_COLLATION)
+    if not user:
+        matches = await db.users.find({"email": identifier.lower()}).limit(2).to_list(length=2)
+        if len(matches) > 1:
+            raise HTTPException(status_code=401, detail="This email is shared by multiple accounts. Sign in with your username.")
+        user = next(iter(matches), None)
 
     if not user:
         raise HTTPException(status_code=401, detail="No account found with this email/username. Please sign up first.")
@@ -869,8 +866,17 @@ async def login(user_data: UserLogin):
     access_token = create_access_token({"sub": str(user["_id"])})
     return {"access_token": access_token, "token_type": "bearer"}
 
-def password_reset_digest(email: str, code: str) -> str:
-    return hmac.new(SECRET_KEY.encode(), f"reset:{email}:{code}".encode(), hashlib.sha256).hexdigest()
+async def find_recovery_account(email: str, username: str | None):
+    if username:
+        return await db.users.find_one(
+            {"email": email, "username": username.strip().lower()}, collation=USERNAME_COLLATION
+        )
+    matches = await db.users.find({"email": email}).limit(2).to_list(length=2)
+    return matches[0] if len(matches) == 1 else None
+
+
+def password_reset_digest(account_id: str, code: str) -> str:
+    return hmac.new(SECRET_KEY.encode(), f"reset:{account_id}:{code}".encode(), hashlib.sha256).hexdigest()
 
 
 @api_router.post("/auth/forgot-password")
@@ -879,16 +885,18 @@ async def forgot_password(request: ForgotPasswordRequest):
         raise HTTPException(status_code=503, detail="Password recovery email is currently unavailable.")
 
     email = request.email.lower().strip()
-    reply = {"message": "If an account with that email exists, a reset code has been sent."}
-    if not await db.users.find_one({"email": email}):
+    reply = {"message": "If the account exists, a reset code has been sent."}
+    account = await find_recovery_account(email, request.username)
+    if not account:
         return reply
 
+    account_id = str(account["_id"])
     now = datetime.utcnow()
     code = f"{secrets.randbelow(1_000_000):06d}"
-    digest = password_reset_digest(email, code)
+    digest = password_reset_digest(account_id, code)
     try:
         await db.password_reset_tokens.update_one(
-            {"_id": email, "createdAt": {"$lte": now - timedelta(minutes=1)}},
+            {"_id": account_id, "createdAt": {"$lte": now - timedelta(minutes=1)}},
             {"$set": {
                 "digest": digest,
                 "expiry": now + timedelta(minutes=15),
@@ -902,7 +910,7 @@ async def forgot_password(request: ForgotPasswordRequest):
         return reply
 
     if not await send_reset_otp_email(email, code):
-        await db.password_reset_tokens.delete_one({"_id": email, "digest": digest})
+        await db.password_reset_tokens.delete_one({"_id": account_id, "digest": digest})
     return reply
 
 
@@ -914,15 +922,19 @@ async def reset_password(request: ResetPasswordRequest):
     if len(new_password) < 6 or len(new_password.encode()) > 72:
         raise HTTPException(status_code=400, detail="Use at least 6 characters and at most 72 bytes.")
 
-    eligible = {"_id": email, "expiry": {"$gt": datetime.utcnow()}, "attempts": {"$lt": 5}, "used": False}
+    account = await find_recovery_account(email, request.username)
+    if not account:
+        raise HTTPException(status_code=400, detail="Invalid or expired reset code. Request a new code if needed.")
+    account_id = str(account["_id"])
+    eligible = {"_id": account_id, "expiry": {"$gt": datetime.utcnow()}, "attempts": {"$lt": 5}, "used": False}
     if len(code) == 6 and code.isascii() and code.isdecimal():
         record = await db.password_reset_tokens.find_one_and_update(
-            {**eligible, "digest": password_reset_digest(email, code)},
+            {**eligible, "digest": password_reset_digest(account_id, code)},
             {"$set": {"used": True}},
         )
         if record:
             await db.users.update_one(
-                {"email": email},
+                {"_id": account["_id"]},
                 {"$set": {"password": get_password_hash(new_password)}},
             )
             return {"message": "Password updated. Sign in with your new password."}
@@ -3608,6 +3620,9 @@ async def _ensure_initial_rooms():
 @app.on_event("startup")
 async def _ensure_indexes():
     """Create necessary unique indexes (idempotent)."""
+    await db.users.create_index(
+        "username", unique=True, name="unique_username", collation=USERNAME_COLLATION
+    )
     try:
         await db.profile_likes.create_index(
             [("targetUserId", 1), ("likerId", 1)], unique=True, name="uniq_target_liker"

@@ -32,6 +32,7 @@ export default function AuthView() {
 
   // Forgot password fields
   const [forgotInput, setForgotInput] = useState('');
+  const [forgotUsername, setForgotUsername] = useState('');
   const [codeSent, setCodeSent] = useState(false);
   const [resetCode, setResetCode] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
@@ -59,14 +60,15 @@ export default function AuthView() {
     setSuccessMsg(null);
     setLoading(true);
     const email = forgotInput.trim().toLowerCase();
+    const username = forgotUsername.trim();
     try {
       if (!codeSent) {
-        await accountRequest('forgot-password', { email });
+        await accountRequest('forgot-password', { email, username });
         setCodeSent(true);
         setSuccessMsg('If your account exists, check your email for a six-digit code.');
       } else {
-        await accountRequest('reset-password', { email, token: resetCode.trim(), new_password: newPasswordInput });
-        setUserIdOrEmail(email);
+        await accountRequest('reset-password', { email, username, token: resetCode.trim(), new_password: newPasswordInput });
+        setUserIdOrEmail(username);
         setLoginPassword('');
         setResetCode('');
         setNewPasswordInput('');
@@ -170,7 +172,7 @@ export default function AuthView() {
               <form onSubmit={handleCredentials} className="space-y-3.5">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    User ID or Username
+                    Username or email
                   </label>
                   <div className="relative">
                     <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -194,7 +196,8 @@ export default function AuthView() {
                         setMode('forgot');
                         setErrorMsg(null);
                         setSuccessMsg(null);
-                        setForgotInput(userIdOrEmail);
+                        setForgotInput(userIdOrEmail.includes('@') ? userIdOrEmail : '');
+                        setForgotUsername(userIdOrEmail.includes('@') ? '' : userIdOrEmail);
                       }}
                       className="text-xs font-bold text-teal-700 hover:text-teal-900 transition-colors"
                     >
@@ -346,6 +349,12 @@ export default function AuthView() {
                   </div>
                 </div>
 
+                <label className="block text-xs font-bold text-slate-700">
+                  Username
+                  <input value={forgotUsername} onChange={event => setForgotUsername(event.target.value)}
+                    autoComplete="username" readOnly={codeSent} required
+                    className="mt-1 block w-full rounded-xl border border-[#E3DACD] bg-[#FAF6F0] px-3 py-2.5" />
+                </label>
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Account email

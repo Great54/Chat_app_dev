@@ -768,12 +768,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     try {
       const accounts: any[] = JSON.parse(localStorage.getItem('genc_accounts') || '[]');
-      const matched = accounts.find(
+      const usernameMatch = accounts.find(
         (acc) =>
-          (acc.username && acc.username.toLowerCase() === trimmedId.toLowerCase()) ||
-          (acc.email && acc.email.toLowerCase() === trimmedId.toLowerCase()) ||
           (acc.user && (acc.user.id === trimmedId || acc.user.username.toLowerCase() === trimmedId.toLowerCase()))
       );
+      const emailMatches = usernameMatch ? [] : accounts.filter(
+        acc => acc.email?.toLowerCase() === trimmedId.toLowerCase()
+      );
+      if (emailMatches.length > 1) {
+        return { success: false, error: 'This email is shared by multiple accounts. Sign in with your username.' };
+      }
+      const matched = usernameMatch ?? emailMatches[0];
 
       if (matched) {
         if (matched.password && matched.password !== password) {
@@ -842,6 +847,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
     try {
       const accounts: any[] = JSON.parse(localStorage.getItem('genc_accounts') || '[]');
+      if (accounts.some(acc => acc.user?.username.toLowerCase() === newUser.username)) {
+        return { success: false, error: 'Username already registered.' };
+      }
       accounts.push({
         username: cleanUser,
         email: cleanEmail,
@@ -850,7 +858,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       });
       localStorage.setItem('genc_accounts', JSON.stringify(accounts));
     } catch {
-      // ignore storage quota error
+      return { success: false, error: 'Could not save the local account.' };
     }
 
     setUser(newUser);
