@@ -89,3 +89,9 @@ credentials.json
 *.key
 .credentials
 changes2.patch
+
+# Android signing material
+*.jks
+*.keystore
+*.p12
+*.pfx

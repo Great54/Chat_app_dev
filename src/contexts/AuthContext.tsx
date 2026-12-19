@@ -1,4 +1,5 @@
-import { accountRequest, accountServerConfigured } from '../utils/accountApi';
+import { watchNotifications } from '../utils/liveNotifications';
+import { accountRequest, accountServerConfigured, accountToken, serverRequest } from '../utils/accountApi';
 import { createId } from '../utils/createId';
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User, VipTier, Friend, Notification, CoinTransaction, Post, PostComment } from '../types';
@@ -64,7 +65,7 @@ function mergeCharmGiftNotifications(userId: string, current: Notification[], gi
 function loadNotifications(userId: string, allowLegacy = false): Notification[] {
   const saved = localStorage.getItem(`genc_notifications:${userId}`)
     ?? (allowLegacy ? localStorage.getItem('genc_notifications') : null);
-  return mergeCharmGiftNotifications(userId, saved ? JSON.parse(saved) : INITIAL_NOTIFICATIONS, loadCharmGifts());
+  return mergeCharmGiftNotifications(userId, saved ? JSON.parse(saved) : userId === INITIAL_USER.id ? INITIAL_NOTIFICATIONS : [], loadCharmGifts());
 }
 
 export interface BlockedProfile {
@@ -218,7 +219,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   if (notificationInbox.userId !== user.id) {
     setNotificationInbox({ userId: user.id, notifications: loadNotifications(user.id) });
   }
-  const { notifications } = notificationInbox;
+  const [serverInbox, setServerInbox] = useState<{ userId: string; notifications: Notification[] }>();
+  const notifications = retainNotifications([
+    ...notificationInbox.notifications,
+    ...(serverInbox?.userId === user.id ? serverInbox.notifications : []),
+  ]);
 
   const setNotifications = (update: (current: Notification[]) => Notification[]) => {
     setNotificationInbox((inbox) => ({ ...inbox, notifications: update(inbox.notifications) }));
@@ -291,8 +296,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const [soundEnabled, setSoundEnabledState] = useState(areSoundsEnabled());
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return localStorage.getItem(accountServerConfigured ? 'genc_server_authenticated' : 'genc_is_authenticated') === 'true';
+    return accountServerConfigured
+      ? Boolean(accountToken()) && localStorage.getItem('genc_server_authenticated') === 'true'
+      : localStorage.getItem('genc_is_authenticated') === 'true';
   });
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    return watchNotifications(items => setServerInbox({ userId: user.id, notifications: items }));
+  }, [isAuthenticated, user.id]);
 
   useEffect(() => {
     localStorage.setItem('genc_posts', JSON.stringify(posts));
@@ -347,6 +359,20 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const updateProfile = (updates: Partial<User>) => {
     setUser((prev) => ({ ...prev, ...updates }));
+    if (accountToken()) {
+      const fields = {
+        displayName: updates.displayName,
+        photoUrl: updates.photoUrl,
+        bio: updates.bio,
+        bannerUrl: 'coverUrl' in updates ? updates.coverUrl ?? null : undefined,
+      };
+      if (Object.values(fields).some(value => value !== undefined)) {
+        void serverRequest('users/profile', fields, accountToken(), 'PUT').catch(() => addNotification({
+          id: createId(), title: 'Profile sync failed', message: 'Save the profile again to sync your changes.',
+          type: 'system', time: 'Just now', read: false,
+        }));
+      }
+    }
     if (!updates.collection) return;
 
     for (const charmId of updates.collection.charms) {
@@ -462,6 +488,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const markNotificationsAsRead = () => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (accountToken()) void serverRequest('notifications/read-all', {}).catch(() => {
+      // Preserve the server's unread status if marking read failed.
+    });
   };
 
   const autoJoin = () => {
@@ -662,7 +691,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   async function signInWithServer(path: 'login' | 'register', body: object) {
     try {
       const { access_token } = await accountRequest<{ access_token: string }>(path, body);
-      const profile = await accountRequest<User>('me', undefined, access_token);
+      const profile = await accountRequest<User & { bannerUrl?: string }>('me', undefined, access_token);
       const saved = loadLocalProfile(profile.id);
       const nextUser = {
         ...INITIAL_USER,
@@ -671,8 +700,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         id: profile.id,
         email: profile.email,
         username: profile.username,
-        photoUrl: saved?.photoUrl || profile.photoUrl || '/avatars/default-1-panda.png',
-        bio: saved?.bio ?? profile.bio ?? '',
+        displayName: profile.displayName,
+        photoUrl: profile.photoUrl || '/avatars/default-1-panda.png',
+        coverUrl: profile.bannerUrl ?? undefined,
+        bio: profile.bio ?? '',
         welcomeTourPending: saved ? saved.welcomeTourPending : path === 'register',
       };
       saveLocalProfile(nextUser);
@@ -795,6 +826,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const logout = () => {
     setPaidVip(null);
+    setServerInbox(undefined);
     localStorage.removeItem('genc_is_authenticated');
     localStorage.removeItem('genc_server_authenticated');
     sessionStorage.removeItem('genc_arena_access_token');

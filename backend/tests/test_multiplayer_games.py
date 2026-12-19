@@ -19,6 +19,7 @@ Game mechanics verified:
 Plus light regression on auth/rooms/messages/friends/notifications/search/leaderboard.
 """
 import os
+import secrets
 import time
 import pytest
 import requests
@@ -32,12 +33,15 @@ BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "http://localhost:8001").rs
 MONGO_URL = os.environ.get("MONGO_URL")
 DB_NAME = os.environ.get("DB_NAME")
 
-ALICE = {"email": "alice@test.com", "password": "password123"}
-BOB = {"email": "bob@test.com", "password": "password123"}
+ALICE = {"email": os.getenv("GENC_TEST_ALICE_EMAIL"), "password": os.getenv("GENC_TEST_ALICE_PASSWORD")}
+BOB = {"email": os.getenv("GENC_TEST_BOB_EMAIL"), "password": os.getenv("GENC_TEST_BOB_PASSWORD")}
+if not all((*ALICE.values(), *BOB.values())):
+    pytest.skip("Set the test account email and password environment variables.", allow_module_level=True)
+
 
 # Extra test users for the "game full" scenario (6 player cap + 1 over)
 EXTRAS = [
-    {"email": f"gtest{i}@test.com", "password": "password123",
+    {"email": f"gtest{i}@test.com", "password": secrets.token_urlsafe(18),
      "username": f"gtest{i}", "displayName": f"GTest {i}"}
     for i in range(1, 6)  # gtest1..gtest5  (alice + 5 extras = 6)
 ]

@@ -4,14 +4,18 @@ const backendOrigin = (import.meta.env.VITE_AUTH_API_URL as string | undefined)?
 export const accountServerConfigured = Boolean(backendOrigin);
 
 export async function accountRequest<T>(path: string, body?: object, token?: string): Promise<T> {
+  return serverRequest<T>(`auth/${path}`, body, token);
+}
+
+export async function serverRequest<T>(path: string, body?: object, token = accountToken(), method = body ? 'POST' : 'GET'): Promise<T> {
   if (!backendOrigin || !backendOrigin.startsWith('https://')) {
     throw new Error('Account recovery requires a configured HTTPS account server.');
   }
   const headers = new Headers();
   if (body) headers.set('Content-Type', 'application/json');
   if (token) headers.set('Authorization', `Bearer ${token}`);
-  const response = await fetch(`${backendOrigin}/api/auth/${path}`, {
-    method: body ? 'POST' : 'GET',
+  const response = await fetch(`${backendOrigin}/api/${path}`, {
+    method,
     headers,
     body: body && JSON.stringify(body),
     signal: AbortSignal.timeout(15000),
@@ -24,8 +28,17 @@ export async function accountRequest<T>(path: string, body?: object, token?: str
 }
 
 
-export function shelterRunConnection() {
-  const token = sessionStorage.getItem('genc_arena_access_token');
+export function accountToken() {
+  return sessionStorage.getItem('genc_arena_access_token') ?? undefined;
+}
+
+export function serverSocket(path: string) {
+  const token = accountToken();
   if (!backendOrigin?.startsWith('https://') || !token) return null;
-  return { url: backendOrigin.replace(/^https:/, 'wss:') + '/api/games/shelter-run', token };
+  return { url: backendOrigin.replace(/^https:/, 'wss:') + path, token };
+}
+
+
+export function shelterRunConnection() {
+  return serverSocket('/api/games/shelter-run');
 }

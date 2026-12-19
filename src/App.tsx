@@ -14,6 +14,7 @@ import ShopView from './views/ShopView';
 import ProfileView from './views/ProfileView';
 import AuthView from './views/AuthView';
 import WelcomeTour from './components/WelcomeTour';
+import NotificationPopups from './components/NotificationPopups';
 
 function AppInner() {
   const { isAuthenticated, user } = useAuth();
@@ -75,6 +76,8 @@ function AuthenticatedApp() {
           </div>
         )}
       </main>
+
+      <NotificationPopups />
 
       {user.welcomeTourPending && (
         <WelcomeTour key={user.id} onNavigate={handleTabChange}

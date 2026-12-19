@@ -19,6 +19,7 @@ from pathlib import Path
 import random
 import json
 import asyncio
+import time
 
 import resend
 
@@ -32,6 +33,8 @@ db = client[os.environ.get('DB_NAME', 'genc_vibez')]
 
 # Security
 SECRET_KEY = os.environ.get('SECRET_KEY', 'your-secret-key-change-in-production')
+if os.getenv("RENDER") == "true" and len(os.environ.get("SECRET_KEY", "")) < 32:
+    raise RuntimeError("Configure a private SECRET_KEY of at least 32 characters before deploying.")
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7  # 7 days
 
@@ -121,7 +124,6 @@ class ConnectionManager:
         self.active_connections: Dict[str, List[WebSocket]] = {}
     
     async def connect(self, websocket: WebSocket, room_id: str):
-        await websocket.accept()
         if room_id not in self.active_connections:
             self.active_connections[room_id] = []
         self.active_connections[room_id].append(websocket)
@@ -129,16 +131,59 @@ class ConnectionManager:
     def disconnect(self, websocket: WebSocket, room_id: str):
         if room_id in self.active_connections:
             self.active_connections[room_id].remove(websocket)
+            if not self.active_connections[room_id]:
+                self.active_connections.pop(room_id, None)
     
     async def broadcast(self, room_id: str, message: dict):
         if room_id in self.active_connections:
-            for connection in self.active_connections[room_id]:
+            for connection in tuple(self.active_connections[room_id]):
                 try:
                     await connection.send_json(message)
                 except Exception:
                     pass
 
 manager = ConnectionManager()
+notification_connections: dict[str, set[WebSocket]] = {}
+
+
+async def send_notification_event(user_id: str):
+    async def send(socket):
+        try:
+            await asyncio.wait_for(socket.send_json({"type": "notifications_changed"}), timeout=2)
+        except (RuntimeError, OSError, TimeoutError, WebSocketDisconnect):
+            pass
+
+    await asyncio.gather(*(send(socket) for socket in tuple(notification_connections.get(user_id, ()))))
+
+
+@api_router.websocket("/notifications/live")
+async def notification_socket(socket: WebSocket):
+    await socket.accept()
+    try:
+        token = await asyncio.wait_for(socket.receive_text(), timeout=5)
+        if len(token) > 4096:
+            await socket.close(code=1008)
+            return
+        user = await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+    except WebSocketDisconnect:
+        return
+    except (HTTPException, ValueError, TimeoutError):
+        await socket.close(code=1008)
+        return
+    uid = str(user["_id"])
+    peers = notification_connections.setdefault(uid, set())
+    peers.add(socket)
+    try:
+        await socket.send_json({"type": "notifications_changed"})
+        while True:
+            await socket.receive_text()
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        peers.discard(socket)
+        if not peers:
+            notification_connections.pop(uid, None)
+
 
 # ==================== MODELS ====================
 
@@ -610,7 +655,7 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         user_id: str = payload.get("sub")
-        if user_id is None:
+        if not ObjectId.is_valid(user_id):
             raise HTTPException(status_code=401, detail="Invalid authentication credentials")
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid authentication credentials")
@@ -894,23 +939,17 @@ async def get_me(current_user: dict = Depends(get_current_user)):
 
 @api_router.put("/users/profile", response_model=UserProfile)
 async def update_profile(update_data: UpdateProfile, current_user: dict = Depends(get_current_user)):
-    update_fields = {}
-    if update_data.displayName is not None:
-        update_fields["displayName"] = update_data.displayName
-    if update_data.photoUrl is not None:
-        update_fields["photoUrl"] = update_data.photoUrl
-    if update_data.bannerUrl is not None:
-        update_fields["bannerUrl"] = update_data.bannerUrl
-    if update_data.bio is not None:
-        update_fields["bio"] = update_data.bio
-    
-    if update_fields:
-        await db.users.update_one(
-            {"_id": current_user["_id"]},
-            {"$set": update_fields}
-        )
-    
-    updated_user = await db.users.find_one({"_id": current_user["_id"]})
+    fields = update_data.model_dump(exclude_unset=True)
+    if any(value is not None and len(value) > 3_000_000 for value in fields.values()):
+        raise HTTPException(status_code=422, detail="Profile image is too large.")
+    if len(fields.get("displayName") or "") > 80 or len(fields.get("bio") or "") > 2000:
+        raise HTTPException(status_code=422, detail="Profile text is too long.")
+    if "displayName" in fields and not (fields["displayName"] or "").strip():
+        raise HTTPException(status_code=422, detail="Display name is required.")
+    user_id = ObjectId(current_user["_id"])
+    if fields:
+        await db.users.update_one({"_id": user_id}, {"$set": fields})
+    updated_user = await db.users.find_one({"_id": user_id})
     return _build_user_profile(updated_user)
 
 @api_router.get("/users/{user_id}", response_model=UserProfile)
@@ -1473,9 +1512,6 @@ async def join_room(room_id: str, current_user: dict = Depends(get_current_user)
         {"$set": {"currentRoomId": room_id, "lastRoomId": room_id}}
     )
     
-    # Add room join reward
-    await add_coins(user_id, 10, "room_join", f"Joined {room['roomName']}")
-    
     # Broadcast room update
     await manager.broadcast(room_id, {
         "type": "user_joined",
@@ -1537,7 +1573,7 @@ async def leave_room(room_id: str, current_user: dict = Depends(get_current_user
     
     # Update user's current room (keep lastRoomId so they can be auto-rejoined on next login)
     await db.users.update_one(
-        {"_id": ObjectId(current_user["_id"])},
+        {"_id": ObjectId(current_user["_id"]), "currentRoomId": room_id},
         {"$set": {"currentRoomId": None, "lastRoomId": room_id}}
     )
     
@@ -1660,6 +1696,7 @@ async def get_room_members(room_id: str):
         enriched.append({
             "userId": member["userId"],
             "username": member["username"],
+            "displayName": user_doc.get("displayName", member["username"]) if user_doc else member["username"],
             "profilePhoto": user_doc.get("photoUrl") if user_doc else member.get("profilePhoto"),
             "vipTier": effective_vip_tier(user_doc) if user_doc else None,
             "vipBadgeId": user_doc.get("vipBadgeId") if user_doc else None,
@@ -1744,23 +1781,33 @@ async def send_message(room_id: str, message_data: MessageCreate, current_user: 
     
     user_id = str(current_user["_id"])
     
+    body = message_data.messageText.strip()
+    if not body or len(body) > 1000:
+        raise HTTPException(status_code=422, detail="Write a message between 1 and 1000 characters.")
+
+    now = datetime.utcnow()
+    allowed = await db.users.update_one(
+        {"_id": ObjectId(user_id), "$or": [
+            {"lastRoomMessageAt": {"$exists": False}},
+            {"lastRoomMessageAt": {"$lte": now - timedelta(seconds=1)}},
+        ]},
+        {"$set": {"lastRoomMessageAt": now}},
+    )
+    if not allowed.modified_count:
+        raise HTTPException(status_code=429, detail="Wait a second before sending another message.")
+
     # Create message
     message_doc = {
         "roomId": room_id,
         "senderId": user_id,
         "senderName": current_user["displayName"],
         "senderPhoto": current_user.get("photoUrl"),
-        "messageText": message_data.messageText,
+        "messageText": body,
         "createdAt": datetime.utcnow(),
         "reactions": []
     }
     
     result = await db.messages.insert_one(message_doc)
-    
-    # Check if user should get coin reward (every 10 messages)
-    message_count = await db.messages.count_documents({"senderId": user_id})
-    if message_count % 10 == 0:
-        await add_coins(user_id, 5, "chat", "Active participation reward")
     
     # Broadcast message
     message_obj = {
@@ -1769,7 +1816,7 @@ async def send_message(room_id: str, message_data: MessageCreate, current_user: 
         "senderId": user_id,
         "senderName": current_user["displayName"],
         "senderPhoto": current_user.get("photoUrl"),
-        "messageText": message_data.messageText,
+        "messageText": body,
         "createdAt": message_doc["createdAt"].isoformat(),
         "reactions": [],
         "senderVipTier": current_user.get("vipTier"),
@@ -2014,13 +2061,27 @@ async def update_dm_settings(payload: DmSettings, current_user: dict = Depends(g
 
 @app.websocket("/ws/room/{room_id}")
 async def websocket_endpoint(websocket: WebSocket, room_id: str):
+    await websocket.accept()
+    try:
+        token = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        if len(token) > 4096:
+            raise ValueError("Invalid token")
+        user = await get_current_user(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+        if user.get("currentRoomId") != room_id:
+            raise ValueError("Join the room first")
+    except WebSocketDisconnect:
+        return
+    except (HTTPException, ValueError, TimeoutError):
+        await websocket.close(code=1008)
+        return
     await manager.connect(websocket, room_id)
     try:
+        await websocket.send_json({"type": "ready"})
         while True:
-            _ = await websocket.receive_text()
-            # Keep connection alive
-            await websocket.send_json({"type": "pong"})
-    except WebSocketDisconnect:
+            await websocket.receive_text()
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
         manager.disconnect(websocket, room_id)
 
 # ==================== COINS & XP ====================
@@ -2371,12 +2432,14 @@ async def trim_notifications(user_id: str) -> None:
 async def create_notification(notification: dict) -> None:
     await db.notifications.insert_one(notification)
     await trim_notifications(notification["userId"])
+    await send_notification_event(notification["userId"])
 
 
 async def create_notifications(notifications: list[dict]) -> None:
     await db.notifications.insert_many(notifications)
     for user_id in {notification["userId"] for notification in notifications}:
         await trim_notifications(user_id)
+        await send_notification_event(user_id)
 
 
 def active_notifications(user_id: str) -> dict:
@@ -2442,6 +2505,7 @@ async def mark_all_read(current_user: dict = Depends(get_current_user)):
         {"$set": {"readStatus": True}}
     )
     
+    await send_notification_event(user_id)
     return {"message": "All notifications marked as read"}
 
 @api_router.delete("/notifications/{notification_id}")
@@ -3451,7 +3515,28 @@ from routes import payments as _payments_router  # noqa: E402, F401
 # Include router
 from routes.shelter_run import ShelterRun
 
-shelter_run = ShelterRun()
+shelter_run = ShelterRun(db.nightfall_checkpoints)
+
+
+@app.on_event("startup")
+async def recover_nightfall_matches():
+    try:
+        await asyncio.wait_for(shelter_run.restore(), timeout=4)
+    except Exception:
+        logger.exception("Could not restore Nightfall matches")
+    app.state.nightfall_checkpointer = asyncio.create_task(shelter_run.save_periodically())
+
+
+@app.on_event("shutdown")
+async def save_nightfall_matches():
+    task = getattr(app.state, "nightfall_checkpointer", None)
+    if task:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    try:
+        await asyncio.wait_for(shelter_run.checkpoint(time.monotonic()), timeout=2)
+    except Exception:
+        logger.exception("Could not save Nightfall matches on shutdown")
 
 
 @api_router.websocket("/games/shelter-run")
@@ -3506,6 +3591,15 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+@app.on_event("startup")
+async def _ensure_initial_rooms():
+    try:
+        if not await db.rooms.find_one({}, {"_id": 1}):
+            await initialize_rooms()
+    except Exception:
+        logger.exception("Could not initialize default rooms")
+
 
 @app.on_event("startup")
 async def _ensure_indexes():

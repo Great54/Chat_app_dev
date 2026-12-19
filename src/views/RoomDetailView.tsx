@@ -1,3 +1,4 @@
+import { accountServerConfigured, serverRequest, serverSocket } from '../utils/accountApi';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RoomMember, Message } from '../types';
 import { INITIAL_ROOMS, INITIAL_MEMBERS, INITIAL_MESSAGES } from '../utils/storage';
@@ -38,7 +39,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
   const [search, setSearch] = useState('');
 
   const [members, setMembers] = useState<RoomMember[]>(() => {
-    const list = INITIAL_MEMBERS[roomId] || INITIAL_MEMBERS['room-world'];
+    const list = accountServerConfigured ? [] : INITIAL_MEMBERS[roomId] || INITIAL_MEMBERS['room-world'];
     return [
       {
         userId: user.id,
@@ -97,8 +98,98 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
   }, [user.photoUrl, user.displayName, user.vipTier]);
 
   const [messages, setMessages] = useState<Message[]>(() => {
+    if (accountServerConfigured) return [];
     return INITIAL_MESSAGES[roomId] || INITIAL_MESSAGES['room-world'];
   });
+
+  const [liveRoom, setLiveRoom] = useState<string>();
+  const [chatError, setChatError] = useState('');
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    if (!accountServerConfigured) return;
+    let disposed = false;
+    let joined: string | undefined;
+    let socket: WebSocket | undefined;
+    let reconnect: number | undefined;
+    const mergeMessages = (incoming: Message[]) => setMessages(previous => {
+      const merged = new Map([...previous, ...incoming].map(item => [item.id, item]));
+      return [...merged.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-200);
+    });
+    async function prepare() {
+      try {
+        const rooms = await serverRequest<{ id: string; roomName: string }[]>('rooms');
+        const remote = rooms.find(item => item.roomName === room.roomName);
+        if (!remote) throw new Error('This room is not available on the server.');
+        if (disposed) return;
+        await serverRequest(`rooms/${remote.id}/join`, {});
+        if (disposed) return;
+        joined = remote.id;
+        connect(remote.id);
+      } catch (error) {
+        if (!disposed) setChatError(error instanceof Error ? error.message : 'Could not join live chat.');
+      }
+    }
+    let rosterRevision = 0;
+    async function refreshRoster(id: string) {
+      const revision = ++rosterRevision;
+      const roster = await serverRequest<{ userId: string; username: string; displayName: string; profilePhoto?: string }[]>(
+        `rooms/${id}/members`,
+      );
+      if (disposed || revision !== rosterRevision) return;
+      setMembers(previous => [
+        ...previous.filter(member => member.isSelf),
+        ...roster.filter(member => member.userId !== user.id).map((member, index) => ({
+          ...member, photoUrl: member.profilePhoto ?? '/avatars/default-1-panda.png',
+          level: 0, x: 12 + (index * 27) % 76, y: 12 + (index * 19) % 74,
+        })),
+      ]);
+    }
+    function connect(id: string) {
+      const config = serverSocket(`/ws/room/${id}`);
+      if (!config) {
+        setChatError('Sign in again to connect to live chat.');
+        return;
+      }
+      socket = new WebSocket(config.url);
+      socket.onopen = () => socket?.send(config.token);
+      socket.onmessage = async event => {
+        if (disposed) return;
+        const packet = JSON.parse(event.data);
+        if (packet.type === 'new_message') {
+          mergeMessages([packet.message]);
+          if (packet.message.senderId !== user.id) playMessageSound();
+        } else if (packet.type === 'user_joined' || packet.type === 'user_left') {
+          void refreshRoster(id).catch(() => undefined);
+        } else if (packet.type === 'ready') {
+          void refreshRoster(id).catch(() => undefined);
+          try {
+            const history = await serverRequest<Message[]>(`messages/${id}`);
+            if (!disposed) {
+              mergeMessages(history);
+              setChatError('');
+              setLiveRoom(id);
+            }
+          } catch {
+            if (!disposed) setChatError('Could not load chat history.');
+          }
+        }
+      };
+      socket.onclose = event => {
+        if (disposed) return;
+        setLiveRoom(undefined);
+        setChatError(event.code === 1008 ? 'Sign in and rejoin the room to chat.' : 'Live chat disconnected. Reconnecting…');
+        if (event.code !== 1008) reconnect = window.setTimeout(() => connect(id), 2000);
+      };
+    }
+    void prepare();
+    return () => {
+      disposed = true;
+      window.clearTimeout(reconnect);
+      socket?.close();
+      if (joined) void serverRequest(`rooms/${joined}/leave`, {}).catch(() => undefined);
+    };
+  }, [room.roomName, user.id]);
 
   const [inputText, setInputText] = useState('');
   const [selectedProfile, setSelectedProfile] = useState<(RoomMember & { id: string }) | null>(null);
@@ -142,11 +233,26 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
     setMembers((previous) => previous.map((member) => member.isSelf ? { ...member, x, y } : member));
   };
 
-  const handleSendMessage = (e?: React.FormEvent) => {
+  const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!inputText.trim()) return;
 
     const text = inputText.trim();
+    if (accountServerConfigured) {
+      if (!liveRoom || sending) return;
+      setSending(true);
+      try {
+        const message = await serverRequest<Message>(`messages/${liveRoom}`, { messageText: text });
+        setMessages(previous => previous.some(item => item.id === message.id) ? previous : [...previous, message]);
+        setInputText('');
+        setChatError('');
+      } catch (error) {
+        setChatError(error instanceof Error ? error.message : 'Could not send the message.');
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
     setInputText('');
 
     const newMsg: Message = {
@@ -232,6 +338,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
               <HeaderPortrait icon="board" /> Board
             </button>
           </div>
+          {activeTab === 'chat' && chatError && <p role="status" className="px-3 py-1 text-xs text-rose-200">{chatError}</p>}
           {activeTab === 'chat' && searchOpen && <input type="search" aria-label="Search messages" value={search}
             onChange={(event) => setSearch(event.target.value)}
             className="room-chat__input mx-2 mt-1 rounded-lg px-3 py-1.5 text-base" placeholder="Search messages…" />}
@@ -314,7 +421,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
                 <input type="text" aria-label="Room message" placeholder="Write a message…" value={inputText}
                   onChange={(event) => setInputText(event.target.value)}
                   className="room-chat__input h-10 min-w-0 flex-1 rounded-xl px-3 text-base placeholder:text-sm" />
-                <button type="submit" aria-label="Send message" disabled={!inputText.trim()}
+                <button type="submit" aria-label="Send message" disabled={!inputText.trim() || (accountServerConfigured && (!liveRoom || sending))}
                   className="grid size-10 shrink-0 place-items-center rounded-xl bg-violet-700 text-white disabled:opacity-40">
                   <Send size={17} aria-hidden="true" />
                 </button>

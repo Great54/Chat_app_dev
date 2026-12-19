@@ -18,20 +18,23 @@ load_dotenv(Path(__file__).resolve().parents[1] / '.env')
 BASE_URL = os.environ.get('EXPO_PUBLIC_BACKEND_URL', 'http://localhost:8001').rstrip('/')
 API = f"{BASE_URL}/api"
 
-ALICE = {"email": "alice@test.com", "password": "password123"}
-BOB = {"email": "bob@test.com", "password": "password123"}
+ALICE = {"email": os.getenv("GENC_TEST_ALICE_EMAIL"), "password": os.getenv("GENC_TEST_ALICE_PASSWORD")}
+BOB = {"email": os.getenv("GENC_TEST_BOB_EMAIL"), "password": os.getenv("GENC_TEST_BOB_PASSWORD")}
+if not all((*ALICE.values(), *BOB.values())):
+    pytest.skip("Set the test account email and password environment variables.", allow_module_level=True)
+
 
 
 @pytest.fixture(scope="session")
 def alice_token():
-    r = requests.post(f"{API}/auth/login", json=ALICE, timeout=15)
+    r = requests.post(f"{API}/auth/login", json={"identifier": ALICE["email"], "password": ALICE["password"]}, timeout=15)
     assert r.status_code == 200, f"Alice login failed: {r.status_code} {r.text}"
     return r.json()["access_token"]
 
 
 @pytest.fixture(scope="session")
 def bob_token():
-    r = requests.post(f"{API}/auth/login", json=BOB, timeout=15)
+    r = requests.post(f"{API}/auth/login", json={"identifier": BOB["email"], "password": BOB["password"]}, timeout=15)
     assert r.status_code == 200, f"Bob login failed: {r.status_code} {r.text}"
     return r.json()["access_token"]
 

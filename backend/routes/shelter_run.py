@@ -2,7 +2,8 @@
 import asyncio
 from collections import deque
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+import logging
 import math
 import random
 import time
@@ -20,6 +21,8 @@ CHALLENGES = ('shelter', 'blue-door', 'upstairs', 'key', 'hide', 'cross', 'symbo
 WARN_TIME = 30
 CHASE_TIME = 12
 RECONNECT_TIME = 25
+CHECKPOINT_SECONDS = 2
+logger = logging.getLogger(__name__)
 WALLS = [
     (x + dx, z + dz, w, d)
     for x, z in HOUSES
@@ -125,6 +128,34 @@ class Match:
     waypoint: tuple[float, float] = (0, -18)
     next_route: float = 0
     monster_floor: int = 0
+
+    def checkpoint(self, now):
+        payload = asdict(self)
+        payload.pop("next_route")
+        for field_name in ("started", "finished", "deadline"):
+            value = payload[field_name]
+            if value:
+                payload[field_name] = value - now
+        return payload
+
+    @classmethod
+    def restore(cls, payload, now):
+        saved = dict(payload)
+        for field_name in ("started", "finished", "deadline"):
+            offset = saved[field_name]
+            if offset is not None and (field_name == "deadline" or offset):
+                saved[field_name] = now + offset
+        if saved["phase"] in ("round", "chase"):
+            saved["deadline"] += RECONNECT_TIME
+        saved["monster"] = Position(**saved["monster"])
+        saved["players"] = {uid: Runner(**values) for uid, values in saved["players"].items()}
+        for player in saved["players"].values():
+            player.connected = False
+            player.disconnect_until = now + RECONNECT_TIME
+            player.dx = player.dz = 0
+            player.last_input = player.last_interaction = player.jump_until = 0
+            player.still_since = now
+        return cls(**saved)
 
     def snapshot(self, now):
         return {
@@ -327,10 +358,40 @@ class Match:
 
 
 class ShelterRun:
-    def __init__(self):
+    def __init__(self, checkpoint_store=None):
+        self.checkpoint_store = checkpoint_store
+        self.saved_active_matches = False
         self.matches: list[Match] = []
         self.connected: set[str] = set()
         self.task: asyncio.Task | None = None
+
+    async def restore(self):
+        if self.checkpoint_store is None:
+            return
+        saved = await self.checkpoint_store.find_one({"_id": "nightfall"})
+        if saved:
+            self.saved_active_matches = bool(saved["matches"])
+            now = time.monotonic()
+            self.matches = [Match.restore(payload, now) for payload in saved["matches"]]
+            if self.matches:
+                self.task = asyncio.create_task(self.clock())
+
+    async def checkpoint(self, now):
+        if self.checkpoint_store is None:
+            return
+        payload = [match.checkpoint(now) for match in self.matches if match.phase != "finished"]
+        if not payload and not self.saved_active_matches:
+            return
+        await self.checkpoint_store.replace_one({"_id": "nightfall"}, {"_id": "nightfall", "matches": payload}, upsert=True)
+        self.saved_active_matches = bool(payload)
+
+    async def save_periodically(self):
+        while True:
+            await asyncio.sleep(CHECKPOINT_SECONDS)
+            try:
+                await asyncio.wait_for(self.checkpoint(time.monotonic()), timeout=2)
+            except Exception:
+                logger.exception("Nightfall checkpoint failed")
 
     async def clock(self):
         while self.matches:

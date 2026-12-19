@@ -18,7 +18,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useLocalSearchParams, router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import api from '@/src/api/client';
+import api, { API_BASE_URL } from '@/src/api/client';
+import { storage } from '@/src/utils/storage';
 import { useAuth } from '@/src/contexts/AuthContext';
 import GamePanel, { GamePanelHandle } from '@/src/components/GamePanel';
 import DraggableMember from '@/src/components/DraggableMember';
@@ -73,6 +74,11 @@ interface Room {
   maxCapacity: number;
 }
 
+function mergeChat(current: Message[], incoming: Message[]) {
+  return [...new Map([...current, ...incoming].map(message => [message.id, message])).values()]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-200);
+}
+
 export default function RoomScreen() {
   const { id } = useLocalSearchParams();
   const { user, refreshUser } = useAuth();
@@ -95,17 +101,47 @@ export default function RoomScreen() {
   // Refs to detect newly-arrived items between polls so we can play sounds.
   // We seed them on first load so the very first hydration is silent.
   const seenMemberIdsRef = useRef<Set<string> | null>(null);
-  const seenMessageIdsRef = useRef<Set<string> | null>(null);
 
   useEffect(() => {
-    loadRoomData();
-    loadDmUnread();
+    let stopped = false;
+    let socket: WebSocket | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    void loadRoomData();
+    void loadDmUnread();
+    const connect = async () => {
+      const token = await storage.getItem('auth_token', '');
+      const origin = API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : '');
+      if (stopped || !token || !origin || typeof id !== 'string') return;
+      const connection = new WebSocket(origin.replace(/^http/, 'ws').replace(/\/$/, '') + `/ws/room/${encodeURIComponent(id)}`);
+      socket = connection;
+      connection.onopen = () => connection.send(token);
+      connection.onmessage = event => {
+        if (stopped) return;
+        const packet = JSON.parse(event.data);
+        if (packet.type === 'ready') {
+          void api.get<Message[]>(`/messages/${id}`).then(response => {
+            if (!stopped) setMessages(previous => mergeChat(previous, response.data));
+          }).catch(() => undefined);
+        } else if (packet.type === 'new_message') {
+          const message: Message = packet.message;
+          if (message.senderId !== user?.id) playMessageSound();
+          setMessages(previous => mergeChat(previous, [message]));
+        }
+      };
+      connection.onclose = event => {
+        if (!stopped && event.code !== 1008) retry = setTimeout(connect, 2000);
+      };
+    };
+    void connect();
     const interval = setInterval(() => {
-      refreshRoomData();
-      loadDmUnread();
+      void refreshRoomData();
+      void loadDmUnread();
     }, 3000);
     return () => {
+      stopped = true;
       clearInterval(interval);
+      clearTimeout(retry);
+      socket?.close();
       handleLeaveRoom();
     };
   }, [id]);
@@ -132,8 +168,7 @@ export default function RoomScreen() {
       // Seed dedup sets silently on first load — no entry/message sounds for
       // history that already existed when we joined the room.
       seenMemberIdsRef.current = new Set(memList.map((m) => m.userId));
-      seenMessageIdsRef.current = new Set(msgList.map((m) => m.id));
-      setMessages(msgList);
+      setMessages(previous => mergeChat(previous, msgList));
       setMembers(memList);
     } catch (error) {
       Alert.alert('Error', 'Failed to load room data');
@@ -142,12 +177,10 @@ export default function RoomScreen() {
 
   const refreshRoomData = async () => {
     try {
-      const [messagesResponse, membersResponse, roomsResponse] = await Promise.all([
-        api.get(`/messages/${id}`),
+      const [membersResponse, roomsResponse] = await Promise.all([
         api.get(`/rooms/${id}/members`),
         api.get('/rooms'),
       ]);
-      const msgList: Message[] = Array.isArray(messagesResponse.data) ? messagesResponse.data : [];
       const memList: Member[] = Array.isArray(membersResponse.data) ? membersResponse.data : [];
 
       // --- Detect new members and play the room-enter sound (excluding self).
@@ -161,21 +194,6 @@ export default function RoomScreen() {
       }
       seenMemberIdsRef.current = new Set(memList.map((m) => m.userId));
 
-      // --- Detect new messages and play the message sound (excluding ones
-      //     the current user just sent themselves).
-      if (seenMessageIdsRef.current) {
-        const prev = seenMessageIdsRef.current;
-        let newInbound = 0;
-        for (const msg of msgList) {
-          if (prev.has(msg.id)) continue;
-          if (msg.senderId === user?.id) continue;
-          newInbound++;
-        }
-        if (newInbound > 0) playMessageSound();
-      }
-      seenMessageIdsRef.current = new Set(msgList.map((m) => m.id));
-
-      setMessages(msgList);
       setMembers(memList);
       const roomsData = Array.isArray(roomsResponse.data) ? roomsResponse.data : [];
       const currentRoom = roomsData.find((r: Room) => r.id === id);
