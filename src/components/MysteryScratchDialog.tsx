@@ -24,15 +24,18 @@ function ScratchCard({ reward, index, revealed, reveal }: {
     const context = coating.current?.getContext('2d');
     if (!context) return;
     const foil = context.createLinearGradient(0, 0, CARD_WIDTH, CARD_HEIGHT);
-    foil.addColorStop(0, '#6545a4');
-    foil.addColorStop(0.5, '#9675cd');
-    foil.addColorStop(1, '#57408e');
+    const tint = ['#512693', '#076e76', '#9d3c61'][index % 3];
+    foil.addColorStop(0, '#161537');
+    foil.addColorStop(.28, tint);
+    foil.addColorStop(.52, '#b4a9fa');
+    foil.addColorStop(.74, tint);
+    foil.addColorStop(1, '#181337');
     context.fillStyle = foil;
     context.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
-    context.strokeStyle = '#e7d8ffc9';
+    context.strokeStyle = '#ffe1a6';
     context.lineWidth = 5;
     context.strokeRect(9, 9, CARD_WIDTH - 18, CARD_HEIGHT - 18);
-    context.strokeStyle = '#ffffff26';
+    context.strokeStyle = '#ffffff15';
     context.lineWidth = 2;
     for (let x = -CARD_HEIGHT; x < CARD_WIDTH; x += 23) {
       context.beginPath();
@@ -42,11 +45,22 @@ function ScratchCard({ reward, index, revealed, reveal }: {
     }
     context.textAlign = 'center';
     context.fillStyle = '#fff';
-    context.font = 'bold 44px sans-serif';
-    context.fillText('✦', CARD_WIDTH / 2, 139);
-    context.font = 'bold 19px sans-serif';
-    context.fillText('Scratch here', CARD_WIDTH / 2, 188);
-  }, [revealed]);
+    context.font = 'bold 18px sans-serif';
+    context.fillText('✦   V I B E Z   ✦', 120, 43);
+    context.fillText('Scratch here', 120, 263);
+    const art = new Image();
+    art.onload = () => {
+      if (cells.current.size || !coating.current) return;
+      context.save();
+      context.shadowColor = '#12052dcc';
+      context.shadowBlur = 15;
+      context.shadowOffsetY = 10;
+      context.drawImage(art, 30, 55, 180, 180);
+      context.restore();
+    };
+    art.src = ['/shop/tidal.png', '/shop/solar.png', '/shop/orchid.png'][index % 3];
+    return () => { art.onload = null; };
+  }, [revealed, index]);
 
   function scratch(event: PointerEvent<HTMLCanvasElement>) {
     const canvas = event.currentTarget;
@@ -82,8 +96,8 @@ function ScratchCard({ reward, index, revealed, reveal }: {
     : reward.kind === 'charm' ? CHARMS[reward.id].name : INLAYS[reward.id].name;
 
   return (
-    <li className="min-w-0 overflow-hidden rounded-xl border border-violet-300 bg-white shadow-[0_4px_0_#c4acee,0_7px_10px_#39226627]">
-      <div className="relative aspect-[4/5] max-h-[24dvh] overflow-hidden bg-[radial-gradient(ellipse_at_center,#fff,#eee7fd)]">
+    <li className="scratch-portrait min-w-0 overflow-hidden rounded-2xl border-2 border-amber-200 bg-white shadow-[0_5px_0_#7653a6,0_10px_18px_#39226638]">
+      <div className="relative aspect-[4/5] w-full overflow-hidden bg-[radial-gradient(ellipse_at_center,#fff,#eee7fd)]">
         <div aria-hidden={!revealed} aria-live={revealed ? 'polite' : undefined} className="absolute inset-0 flex flex-col items-center justify-center gap-1 px-1.5 py-1 text-center">
           {reward.kind === 'charm'
             ? <img src={companionPortrait(reward.id)} alt="" className="min-h-0 w-2/3 flex-1 object-contain" />
@@ -103,7 +117,7 @@ function ScratchCard({ reward, index, revealed, reveal }: {
           onLostPointerCapture={() => { lastPoint.current = null; }} />}
       </div>
       {!revealed && <button type="button" onClick={reveal} aria-label={`Reveal reward card ${index + 1} without scratching`}
-        className="w-full px-2 py-2 text-xs font-semibold text-violet-800 underline hover:bg-violet-50">Reveal card {index + 1}</button>}
+        className="w-full px-2 py-2 text-xs font-semibold bg-violet-50 text-violet-900 hover:bg-violet-100">Reveal card {index + 1}</button>}
       {revealed && <p role="status" className="px-2 py-2 text-center text-xs font-semibold text-emerald-800">{label} collected</p>}
     </li>
   );

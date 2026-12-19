@@ -186,7 +186,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .daily-prize-wheel {
-    animation: daily-wheel-turn 1250ms cubic-bezier(.18, .74, .24, 1) both;
+    animation: daily-wheel-turn 5500ms cubic-bezier(.25, .48, .26, 1) both;
   }
 }
 
@@ -1132,4 +1132,16 @@
 
 @media (min-width: 1024px) {
   .auth-portrait-stage { height: clamp(11rem, 23vw, 16rem); }
+}
+
+.spin-stage { --spin-scale: 1.5; }
+@media (min-width: 370px) { .spin-stage { --spin-scale: 1.8; } }
+@media (min-width: 440px) { .spin-stage { --spin-scale: 2.15; } }
+@media (prefers-reduced-motion: no-preference) {
+  .spin-stage[open], .scratch-portrait { animation: reward-arrival .35s ease-out both; }
+  .scratch-portrait:active { translate: 0 2px; }
+  @keyframes reward-arrival {
+    from { opacity: 0; transform: perspective(700px) rotateX(14deg) scale(.78); }
+    to { opacity: 1; transform: perspective(700px) rotateX(0) scale(1); }
+  }
 }

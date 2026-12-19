@@ -41,6 +41,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   const [turn, setTurn] = useState(0);
   const [camera, setCamera] = useState(0);
   const [snapshot, setSnapshot] = useState<ArenaSnapshot | null>(null);
+  const [mode, setMode] = useState<"live" | "bots">("live");
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [crouch, setCrouch] = useState(false);
@@ -101,7 +102,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     if (!config) return;
     const active = new WebSocket(config.url);
     socket.current = active;
-    active.onopen = () => active.send(JSON.stringify({ token: config.token, companion }));
+    active.onopen = () => active.send(JSON.stringify({ token: config.token, companion, mode }));
     active.onmessage = event => setSnapshot(JSON.parse(event.data) as ArenaSnapshot);
     active.onclose = event => setError(event.reason || (event.code === 1008
       ? 'The server rejected this session. Sign in again to join.'
@@ -149,7 +150,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       window.removeEventListener('blur', stop);
       document.removeEventListener('visibilitychange', stop);
     };
-  }, [attempt, companion]);
+  }, [attempt, companion, mode]);
 
   useEffect(() => {
     const ctx = audio.current;
@@ -253,8 +254,11 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
           : connection && !remoteCompanions ? <p role="status" className="text-sm">Loading your companions…</p>
           : !companion && <p className="text-sm text-indigo-100">You need to collect a companion before entering Nightfall Arena.</p>}
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={!connection || !companion || !!inventoryError} onClick={join}
-            className="rounded-xl bg-violet-300 px-4 py-2.5 font-bold text-slate-950 disabled:opacity-40">Join Matchmaking</button>
+          <button type="button" disabled={!connection || !companion || !!inventoryError} onClick={() => { setMode("live"); join(); }}
+            className="rounded-xl bg-violet-300 px-4 py-2.5 font-bold text-slate-950 disabled:opacity-40">Join Live Match</button>
+          <button type="button" disabled={!connection || !companion || !!inventoryError}
+            onClick={() => { setMode("bots"); join(); }}
+            className="rounded-xl bg-teal-300 px-4 py-2.5 font-bold text-slate-950 disabled:opacity-40">Play with Bots</button>
           {onOpenCollection && <button type="button" onClick={onOpenCollection}
             className="rounded-xl bg-white/10 px-4 py-2.5 text-sm font-bold">View companion collection</button>}
         </div>
@@ -272,7 +276,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
         <p>{error}</p><button type="button" onClick={join} className="mt-2 rounded-lg bg-white/15 px-3 py-2">Reconnect</button>
       </div> : !snapshot ? <p role="status" className="rounded-xl bg-white/10 p-4">Connecting to the waiting lobby…</p> : <>
         {phase === 'lobby' ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/10 p-3">
-          <div><strong>{snapshot.players.length}/40 players</strong>
+          <div><strong>{mode === 'bots' ? 'You + 9 bots' : `${snapshot.players.length}/40 players`}</strong>
             <p className="text-sm text-indigo-200">{snapshot.remaining == null ? 'Waiting for 10 ready players' : `Starting in ${seconds(snapshot.remaining)}`}</p>
           </div>
           <button type="button" onClick={() => send('ready')} aria-pressed={self?.ready} className="rounded-xl bg-indigo-300 px-3 py-2 font-bold text-slate-950">{self?.ready ? 'Ready' : 'Set ready'}</button>

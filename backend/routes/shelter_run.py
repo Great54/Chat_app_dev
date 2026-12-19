@@ -8,6 +8,7 @@ import math
 import random
 import time
 from uuid import uuid4
+from functools import lru_cache
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -52,6 +53,20 @@ def move(entity, dx, dz, doors):
         entity.x += dx
     if walkable(entity.x, entity.z + dz, doors):
         entity.z += dz
+
+
+@lru_cache(maxsize=48)
+def bot_routes(goal, doors):
+    # Share one reverse path map across runners heading to the same objective.
+    queue = deque([goal])
+    routes = {goal: goal}
+    while queue:
+        x, z = queue.popleft()
+        for node in ((x+1, z), (x-1, z), (x, z+1), (x, z-1)):
+            if node not in routes and walkable(*node, doors):
+                routes[node] = (x, z)
+                queue.append(node)
+    return routes
 
 
 def next_waypoint(start, goal, doors):
@@ -128,6 +143,7 @@ class Match:
     waypoint: tuple[float, float] = (0, -18)
     next_route: float = 0
     monster_floor: int = 0
+    practice: bool = False
 
     def checkpoint(self, now):
         payload = asdict(self)
@@ -149,8 +165,8 @@ class Match:
             saved["deadline"] += RECONNECT_TIME
         saved["monster"] = Position(**saved["monster"])
         saved["players"] = {uid: Runner(**values) for uid, values in saved["players"].items()}
-        for player in saved["players"].values():
-            player.connected = False
+        for uid, player in saved["players"].items():
+            player.connected = uid.startswith("bot-")
             player.disconnect_until = now + RECONNECT_TIME
             player.dx = player.dz = 0
             player.last_input = player.last_interaction = player.jump_until = 0
@@ -263,13 +279,49 @@ class Match:
             self.round += 1
             self.start_round(now)
 
+    def steer_bot(self, player, index, now):
+        player.dx = player.dz = 0
+        player.last_input = now
+        player.crouch = self.challenge in ("cross", "hide")
+        if self.phase != "round" or self.satisfied(player, now):
+            return
+        if player.hidden:
+            self.interact(player, now)
+            return
+        x, z = HOUSES[self.target]
+        goal = (x, z)
+        if self.challenge == "shelter":
+            goal = HOUSES[index % len(HOUSES)]
+        elif self.challenge in ("escape", "plaza"):
+            goal = (index % 3 - 1, 0)
+        elif self.challenge == "cross":
+            goal = (index - 5, 8)
+        elif self.challenge == "upstairs":
+            goal = (x - 2, z + 1)
+        elif self.challenge == "hide":
+            goal = (x + 2, z + 1)
+        elif self.challenge == "key":
+            if not player.key:
+                goal = (0, 0)
+            elif not self.doors[self.target]:
+                goal = (x, z + 5)
+        elif self.challenge == "still":
+            return
+        if near(player.x, player.z, goal, .65):
+            self.interact(player, now)
+            return
+        origin = (round(player.x), round(player.z))
+        waypoint = bot_routes(goal, tuple(self.doors)).get(origin, goal)
+        player.dx = waypoint[0] - player.x
+        player.dz = waypoint[1] - player.z
+
     def tick(self, now):
         if self.phase == "lobby":
             ready = sum(p.connected and p.ready for p in self.players.values())
             if ready < MIN_PLAYERS:
                 self.deadline = None
             elif self.deadline is None:
-                self.deadline = now + WARN_TIME
+                self.deadline = now + (3 if self.practice else WARN_TIME)
             elif now >= self.deadline:
                 self.players = {uid: p for uid, p in self.players.items() if p.connected and p.ready}
                 self.started = now
@@ -278,12 +330,14 @@ class Match:
         if self.phase == "finished":
             return
 
-        for player in self.players.values():
+        for index, (uid, player) in enumerate(self.players.items()):
             if not player.alive:
                 continue
             if not player.connected and now >= player.disconnect_until:
                 self.eliminate(player, now, "Disconnected")
                 continue
+            if uid.startswith("bot-"):
+                self.steer_bot(player, index, now)
             can_move = player.connected and not player.hidden and now - player.last_input < .65
             walking = can_move and bool(player.dx or player.dz)
             sprinting = walking and player.sprint and not player.crouch and player.stamina > 0
@@ -400,28 +454,41 @@ class ShelterRun:
                 if match.phase == "lobby":
                     match.players = {uid: p for uid, p in match.players.items()
                                      if p.connected or p.disconnect_until > now}
+                if match.practice and not any(
+                    not uid.startswith("bot-") and (p.connected or p.disconnect_until > now)
+                    for uid, p in match.players.items()
+                ):
+                    match.players.clear()
+                    continue
                 match.tick(now)
             self.matches = [m for m in self.matches if m.players and (not m.finished or now - m.finished < 120)]
             await asyncio.sleep(TICK)
 
-    async def join(self, socket: WebSocket, uid: str, name: str, companion: str):
+    async def join(self, socket: WebSocket, uid: str, name: str, companion: str, practice: bool = False):
         if uid in self.connected:
             await socket.close(code=1008, reason="Already connected")
             return
         now = time.monotonic()
-        match = next((m for m in self.matches if uid in m.players and m.players[uid].disconnect_until > now
+        match = next((m for m in self.matches if m.practice == practice and uid in m.players and m.players[uid].disconnect_until > now
                       and m.phase != "finished" and m.players[uid].alive), None)
         if match:
             player = match.players[uid]
             player.connected = True
         else:
-            match = next((m for m in self.matches if m.phase == "lobby" and len(m.players) < MAX_PLAYERS), None)
+            match = next((m for m in self.matches if not practice and not m.practice and m.phase == "lobby" and len(m.players) < MAX_PLAYERS), None)
             if match is None:
-                match = Match()
+                match = Match(practice=practice)
                 self.matches.append(match)
             angle = len(match.players) * 2.39996
             player = Runner(4 * math.cos(angle), 4 * math.sin(angle), name, companion)
             match.players[uid] = player
+            if practice:
+                for index in range(1, MIN_PLAYERS):
+                    angle = index * 2.39996
+                    avatar = random.choice(("dragon", "horse", "princess"))
+                    match.players[f"bot-{index}"] = Runner(
+                        4 * math.cos(angle), 4 * math.sin(angle), f"Bot {index}", avatar
+                    )
         self.connected.add(uid)
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self.clock())

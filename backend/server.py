@@ -3579,7 +3579,7 @@ async def shelter_run_socket(socket: WebSocket):
     except (ValueError, TypeError, KeyError, JWTError, TimeoutError):
         await socket.close(code=1008)
         return
-    await shelter_run.join(socket, uid, account.get("displayName") or "Player", companion)
+    await shelter_run.join(socket, uid, account.get("displayName") or "Player", companion, practice=join.get("mode") == "bots")
 
 
 @api_router.get("/health")
