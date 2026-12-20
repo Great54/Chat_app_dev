@@ -1,5 +1,6 @@
 """Authoritative Nightfall matches. Run the API with one matchmaking worker."""
 import asyncio
+from .arena_chat import ArenaChat
 from collections import deque
 from contextlib import suppress
 from dataclasses import asdict, dataclass, field
@@ -20,7 +21,7 @@ MAX_PLAYERS = 40
 ROUND_COUNT = 6
 CHALLENGES = ('shelter', 'blue-door', 'upstairs', 'key', 'hide', 'cross', 'symbol', 'escape', 'still', 'plaza')
 WARN_TIME = 30
-CHASE_TIME = 12
+STRIKE_TIME = .65
 RECONNECT_TIME = 25
 CHECKPOINT_SECONDS = 2
 logger = logging.getLogger(__name__)
@@ -72,6 +73,18 @@ def bot_routes(goal, doors):
                 routes[node] = (x, z)
                 queue.append(node)
     return routes
+
+
+def navigation_anchor(point, doors):
+    """Use the reachable side of a wall even if rounding lands inside it."""
+    x, z = point
+    cx, cz = round(x), round(z)
+    nodes = sorted(((cx+i, cz+j) for i in range(-2, 3) for j in range(-2, 3)),
+                   key=lambda node: math.dist(point, node))
+    for nx, nz in nodes:
+        if all(walkable(x+(nx-x)*i/12, z+(nz-z)*i/12, doors) for i in range(12, 0, -1)):
+            return nx, nz
+    return cx, cz
 
 
 def next_waypoint(start, goal, doors):
@@ -133,6 +146,29 @@ class Runner(Position):
     reaction: float = 0
     detour: float = 0
     wardrobe: int = 0
+    pace: float = 0
+    blocked: int = 0
+
+    @property
+    def radius(self):
+        return .47 if self.companion in ("dragon", "horse") else .41
+
+
+# Keep the stair lane and furniture clear, even for a full escape round.
+SLOTS = sorted(((i, j) for i in range(-3, 4) for j in range(-3, 4)
+                if not (j == -3 and abs(i) >= 2 or i == -2 and -1 <= j <= 2 or (i,j)==(3,1))),
+               key=lambda point: math.hypot(*point))
+
+
+def surface(x, z, floor):
+    if floor < 0:
+        return -1, -3
+    for i, (hx, hz) in enumerate(HOUSES):
+        if abs(x-hx+2.3) <= .72 and -1.4 <= z-hz <= 2.75:
+            progress = min(1, max(0, (2.6 - (z-hz))/3.5))
+            return (i+1 if progress >= .99 else 0 if progress <= .03 else floor), .1 + 2.55*progress
+    return floor, 2.65 if floor else .1
+
 
 
 @dataclass
@@ -152,10 +188,58 @@ class Match:
     waypoint: tuple[float, float] = (0, -18)
     next_route: float = 0
     monster_floor: int = 0
+    quarry: str | None = None
+    strike: float = 0
+    recovery: float = 0
+    hunting: float = 0
     difficulty: str = "normal"
     search: tuple[float, float] | None = None
     practice: bool = False
     paused: bool = False
+
+    weather: str = field(default_factory=lambda: random.choice(("clear","fog","rain","storm")))
+
+    def __post_init__(self):
+        self.chat = ArenaChat()
+
+    def free(self, actor, x, z, height):
+        return all(other is actor or not other.alive or abs(height-other.elevation) >= 1.65
+                   or abs(x-other.x) >= 1 or abs(z-other.z) >= 1
+                   or (x-other.x)**2 + (z-other.z)**2 >= (actor.radius+other.radius+.02)**2
+                   for other in self.players.values())
+
+    def spawn(self, actor):
+        actor.x, actor.z = next((x,z) for x,z in SLOTS if self.free(actor,x,z,.1))
+
+    def advance(self, actor, dx, dz, bot):
+        # Small swept steps with tangent sliding. Commit floor and position together.
+        steps = max(1, math.ceil(math.hypot(dx,dz)/.16))
+        dx, dz = dx/steps, dz/steps
+        for _ in range(steps):
+            options = [(dx,dz)]
+            for sign in (1,-1):
+                options.append((.6*dx-sign*.8*dz, .6*dz+sign*.8*dx))
+            if bot or actor.blocked or not self.free(actor,actor.x+dx,actor.z+dz,actor.elevation):
+                options.extend(((-dz,dx),(dz,-dx)))
+            for vx,vz in options:
+                x,z = actor.x+vx, actor.z+vz
+                if actor.floor < 0:
+                    if abs(x)>18 or abs(z)>1.6:
+                        continue
+                elif actor.floor:
+                    hx,hz = HOUSES[actor.floor-1]
+                    if max(abs(x-hx),abs(z-hz))>3.5:
+                        continue
+                elif not walkable(x,z,self.doors):
+                    continue
+                floor,height = surface(x,z,actor.floor)
+                if self.free(actor,x,z,height):
+                    actor.x,actor.z,actor.floor,actor.elevation = x,z,floor,height
+                    actor.blocked = 0
+                    break
+            else:
+                actor.blocked += 1
+                break
 
     def checkpoint(self, now):
         payload = asdict(self)
@@ -188,12 +272,13 @@ class Match:
 
     def snapshot(self, now):
         return {
-            "id": self.id, "phase": self.phase, "round": self.round,
+            "id": self.id, "weather": self.weather, "phase": self.phase, "round": self.round,
             "challenge": self.challenge, "target": self.target,
             "remaining": max(0, math.ceil(self.deadline - now)) if self.deadline else None,
             "elapsed": int((self.finished or now) - self.started) if self.started else 0,
             "doors": self.doors,
-            "monster": {"x": round(self.monster.x, 2), "z": round(self.monster.z, 2), "floor": self.monster_floor},
+            "monster": {"x": round(self.monster.x, 2), "z": round(self.monster.z, 2), "floor": self.monster_floor,
+                        "target": self.quarry, "strike": round(self.strike, 2)},
             "players": [
                 {"id": uid, "name": p.name, "companion": p.companion, "x": round(p.x, 2), "z": round(p.z, 2),
                  "ready": p.ready, "connected": p.connected, "alive": p.alive, "stamina": int(p.stamina),
@@ -206,6 +291,7 @@ class Match:
 
     def start_round(self, now):
         self.phase = "round"
+        self.chat.post(f"Round {self.round+1} has begun." if self.round else "Match started · Round 1")
         self.challenge = random.choice([challenge for challenge in CHALLENGES if challenge not in self.used])
         self.used.append(self.challenge)
         self.target = random.randrange(len(HOUSES))
@@ -222,6 +308,8 @@ class Match:
         duration=12 if self.challenge=="still" else max(19,12+math.ceil((distance+7)/pace)+extra)
         self.deadline=now+math.ceil(duration*({"easy":1.3,"hard":.85}.get(self.difficulty,1) if self.practice else 1))
         self.search=None
+        self.quarry=None
+        self.strike=self.recovery=self.hunting=0
         self.next_route = 0
         self.doors[:] = [True] * len(HOUSES)
         if self.challenge == "key":
@@ -237,11 +325,9 @@ class Match:
             player.still_since = now
             if self.challenge in ("escape", "key") and player.alive:
                 x, z = HOUSES[self.target] if self.challenge == "escape" else (0, 0)
-                angle = index * 2.39996
-                radius = 1.25 + (index % 4) * .33
-                player.x = x + math.cos(angle) * radius
-                player.z = z + math.sin(angle) * radius
-                player.floor = 0
+                sx,sz = SLOTS[index]
+                player.x,player.z = x+sx,z+sz
+                player.floor,player.elevation,player.pace = 0,.1,0
                 player.hidden = False
 
     def satisfied(self, player, now):
@@ -267,7 +353,7 @@ class Match:
         return near(player.x, player.z, (0, 0), 3.6)
 
     def interact(self, player, now):
-        if not player.alive or self.phase not in ("round", "chase") or now < player.last_interaction + .35:
+        if not player.alive or self.phase != "round" or now < player.last_interaction + .35:
             return
         player.last_interaction = now
         if player.hidden:
@@ -278,8 +364,11 @@ class Match:
             return
         for hatch in HATCHES:
             if player.floor <= 0 and near(player.x, player.z, hatch, 1.5):
-                player.x, player.z = hatch
-                player.floor = 0 if player.floor == -1 else -1
+                floor = 0 if player.floor == -1 else -1
+                height = -3 if floor < 0 else .1
+                if self.free(player,max(-18,min(18,player.x)) if floor < 0 else player.x,player.z,height):
+                    player.floor,player.elevation = floor,height
+                    player.x = max(-18,min(18,player.x)) if floor < 0 else player.x
                 return
         if player.floor < 0:
             return
@@ -293,16 +382,22 @@ class Match:
             if near(player.x, player.z, (x, z + 4), 1.65) and not near(player.x, player.z, (x, z + 4), .65):
                 if self.challenge == "key" and index == self.target and self.phase == "round" and not player.key:
                     return
+                if self.doors[index] and any(p.alive and not p.floor and abs(p.x-x)<1.5 and abs(p.z-z-4)<.65
+                                             for p in self.players.values()):
+                    return
                 self.doors[index] = not self.doors[index]
                 return
 
     def eliminate(self, player, now, cause):
         player.alive = False
+        self.chat.post(f"{player.name} was eliminated. {sum(p.alive for p in self.players.values())} remaining.")
         player.failed = cause
         player.survived = int(now - self.started)
 
     def finish_round(self, now):
         if sum(p.alive for p in self.players.values()) <= 1 or self.round + 1 == ROUND_COUNT:
+            winners = [p.name for p in self.players.values() if p.alive]
+            self.chat.post("Winners · " + ", ".join(winners) if winners else "No survivors.")
             self.phase, self.finished, self.deadline = "finished", now, None
         else:
             self.round += 1
@@ -322,7 +417,7 @@ class Match:
         if player.reaction>0:
             player.reaction-=TICK
             return
-        if self.phase != "round" or self.satisfied(player, now):
+        if self.phase != "round" or (self.satisfied(player, now) and self.challenge in ("still","hide","cross","escape")):
             return
         if player.hidden:
             self.interact(player, now)
@@ -336,7 +431,7 @@ class Match:
         elif self.challenge == "cross":
             goal = (index - 5, 8)
         elif self.challenge == "upstairs":
-            if abs(player.x-x+2.3) < .72 and z-1.5 <= player.z <= z+3.3:
+            if not player.floor and abs(player.x-x+2.3) < .72 and z-1.5 <= player.z <= z+3.3:
                 player.dx = x-2.3-player.x
                 player.dz = -1
                 return
@@ -351,10 +446,29 @@ class Match:
                 goal = (x, z + 5)
         elif self.challenge == "still":
             return
+        if self.challenge == "upstairs" and player.floor == self.target+1:
+            gx,gz = SLOTS[index]
+            if player.x < x-1.55 and player.z>z-1.5:
+                player.dz=-1
+            elif player.x < x-1.55:
+                player.dx=1
+            elif not near(player.x,player.z,(x+gx,z+gz),.18):
+                player.dx,player.dz = x+gx-player.x,z+gz-player.z
+            return
         if player.floor > 0:
             hx, hz = HOUSES[player.floor - 1]
             player.dx = hx - 2.3 - player.x
             player.dz = hz + 3.1 - player.z if abs(player.dx)<.55 else 0
+            return
+        if self.challenge in ("shelter","blue-door","symbol","plaza") or (self.challenge=="key" and player.key and self.doors[self.target]):
+            gx,gz = SLOTS[index]
+            goal = (0,0) if self.challenge=="plaza" else goal
+            if near(player.x,player.z,goal,3.55):
+                if not near(player.x,player.z,(goal[0]+gx,goal[1]+gz),.18):
+                    player.dx,player.dz = goal[0]+gx-player.x,goal[1]+gz-player.z
+                return
+        if self.challenge=="hide" and near(player.x,player.z,goal,1.25):
+            self.interact(player,now)
             return
         if near(player.x, player.z, goal, .65) and self.challenge != "upstairs":
             self.interact(player, now)
@@ -397,6 +511,8 @@ class Match:
             if not player.connected and now >= player.disconnect_until:
                 self.eliminate(player, now, "Disconnected")
                 continue
+            if uid == self.quarry and self.strike:
+                continue
             if uid.startswith("bot-"):
                 self.steer_bot(player, index, now)
             can_move = player.connected and not player.hidden and now - player.last_input < .65
@@ -407,23 +523,19 @@ class Match:
             if walking:
                 player.still_since = now
                 length = max(1, math.hypot(player.dx, player.dz))
-                dx, dz = player.dx / length * speed * TICK, player.dz / length * speed * TICK
-                if player.floor == -1:
-                    player.x = min(18, max(-18, player.x + dx))
-                    player.z = min(1.6, max(-1.6, player.z + dz))
-                else:
-                    move(player, dx, dz, self.doors)
-            player.elevation = -3 if player.floor == -1 else 2.65 if player.floor else .1
-            if player.floor >= 0:
-                for index, (hx, hz) in enumerate(HOUSES):
-                    if abs(player.x - hx + 2.3) <= .72 and -1.4 <= player.z-hz <= 2.75:
-                        progress = min(1, max(0, (2.6 - (player.z-hz))/3.5))
-                        player.elevation = .1 + 2.55*progress
-                        if progress >= .99:
-                            player.floor = index+1
-                        elif progress <= .03:
-                            player.floor = 0
-                        break
+                player.pace = min(speed,player.pace+2)
+                self.advance(player,player.dx/length*player.pace*TICK,player.dz/length*player.pace*TICK,uid.startswith("bot-"))
+            else:
+                player.pace = 0
+            # Clear busy thresholds slowly, including idle/disconnected blockers.
+            for hx,hz in HOUSES:
+                if player.floor==0 and abs(player.x-hx)<1.08 and abs(player.z-hz-4)<.8:
+                    if any(q is not player and q.alive and q.floor==0 and near(q.x,q.z,(player.x,player.z),1.45)
+                           and (q.dx or q.dz) for q in self.players.values()):
+                        if not walking or player.blocked:
+                            side = 1 if player.x>=hx else -1
+                            self.advance(player,.13*side,0,False)
+                    break
             if self.phase == "round":
                 if self.challenge == "cross" and abs(player.z) <= 2.3 and walking and not player.crouch:
                     distance = math.hypot(player.x - self.monster.x, player.z - self.monster.z)
@@ -435,73 +547,95 @@ class Match:
                 if player.alive and player.safe:
                     player.completed += 1
             self.phase = "chase"
-            if self.challenge == "escape":
-                self.doors[self.target] = False
-            self.deadline = now + CHASE_TIME
+            self.chat.post("The Watcher is hunting!")
+            # All failed tasks are now locked in. Doors cannot strand the hunt.
+            self.doors[:] = [True] * len(HOUSES)
+            self.deadline = now
             self.next_route = 0
-        self.move_monster(now)
-        if self.phase == "chase" and (now >= self.deadline or not any(p.alive and not p.safe for p in self.players.values())):
             for player in self.players.values():
-                if player.alive and not player.safe:
-                    self.eliminate(player, now, self.challenge)
-            self.finish_round(now)
+                if not player.safe:
+                    player.hidden = False
+            return
+        if self.phase == "chase":
+            self.move_monster(now)
+            if not self.recovery and not any(p.alive and not p.safe for p in self.players.values()):
+                self.finish_round(now)
 
     def move_monster(self, now):
-        def visible(p):
-            if p.hidden or p.floor!=self.monster_floor:
-                return False
-            dx,dz=p.x-self.monster.x,p.z-self.monster.z
-            count=math.ceil(math.hypot(dx,dz)*4)
-            return count<=72 and (p.floor!=0 or all(
-                walkable(self.monster.x+dx*i/count,self.monster.z+dz*i/count,self.doors)
-                for i in range(1,count)))
-        prey = [p for p in self.players.values() if p.alive and not p.safe and visible(p)] if self.phase == "chase" else []
-        target = min(prey, key=lambda p: math.hypot(p.x - self.monster.x, p.z - self.monster.z)) if prey else None
-        if target:
-            self.search=(target.x,target.z)
-        elif self.search and near(self.monster.x,self.monster.z,self.search,.8):
-            self.search=None
-        if self.monster_floor > 0 and (not target or target.floor != self.monster_floor):
-            home = HOUSES[self.monster_floor-1]
-            destination = (home[0]-2.3, home[1]-.9)
-            if near(self.monster.x,self.monster.z,destination,.55):
-                self.monster_floor = 0
-                self.next_route = 0
-        elif self.monster_floor == -1 and (not target or target.floor != -1):
-            destination = min(HATCHES,key=lambda h:math.dist(h,(self.monster.x,self.monster.z)))
-            if near(self.monster.x,self.monster.z,destination,.55):
-                self.monster_floor = 0
-                self.next_route = 0
-        elif target and target.floor != self.monster_floor:
-            if target.floor == -1 or self.monster_floor == -1:
-                entrance = min(HATCHES, key=lambda h: math.dist(h, (self.monster.x, self.monster.z)))
+        if self.phase != "chase":
+            return
+        if self.recovery > 0:
+            self.recovery = max(0, self.recovery - TICK)
+            return
+        pos = self.monster
+        here = (pos.x, pos.z)
+        target = self.players.get(self.quarry)
+        if not target or not target.alive or target.safe:
+            self.strike = self.hunting = self.next_route = 0
+            self.quarry = min(
+                (uid for uid, p in self.players.items() if p.alive and not p.safe),
+                key=lambda uid: math.dist(here, (self.players[uid].x, self.players[uid].z)),
+                default=None)
+            if self.quarry is None:
+                return
+            target = self.players[self.quarry]
+
+        self.hunting += TICK
+        dest = (target.x, target.z)
+        distance = math.dist(here, dest)
+        same_floor = self.monster_floor == target.floor
+        # Proximity alone must never allow a strike through a wall.
+        samples = max(1, math.ceil(distance * 6))
+        clear = same_floor and (self.monster_floor != 0 or all(
+            walkable(pos.x + (target.x-pos.x)*i/samples, pos.z + (target.z-pos.z)*i/samples, self.doors)
+            for i in range(1, samples+1)))
+        self.search = dest if clear else None
+        if clear and distance <= 1.18:
+            self.strike += TICK
+            if self.strike >= STRIKE_TIME:
+                self.eliminate(target, now, self.challenge)
+                self.strike = 0
+                self.quarry = None
+                self.recovery = .85
+            return
+        self.strike = 0
+        if not same_floor:
+            level = self.monster_floor or target.floor
+            if level == -1:
+                dest = min(HATCHES, key=lambda point: math.dist(here, point))
             else:
-                home = HOUSES[max(target.floor, self.monster_floor) - 1]
-                entrance = (home[0] - 2.3, home[1] + .6)
-            destination = entrance
-            if near(self.monster.x, self.monster.z, entrance, 1):
-                self.monster_floor = target.floor
-        else:
-            destination = (target.x, target.z) if target else self.search or HATCHES[int(now / 12) % 2]
-        if target:
-            for index, (x, z) in enumerate(HOUSES):
-                if near(self.monster.x, self.monster.z, (x, z + 4), 1.4):
-                    self.doors[index] = True
-        if self.monster_floor != 0:
-            self.waypoint = destination
-        elif now >= self.next_route or near(self.monster.x, self.monster.z, self.waypoint, .2):
-            self.waypoint = next_waypoint((self.monster.x, self.monster.z), destination, self.doors)
-            self.next_route = now + .35
-        dx, dz = self.waypoint[0] - self.monster.x, self.waypoint[1] - self.monster.z
-        step = min(math.hypot(dx, dz), (5.3 + self.round * .65 if target else 3) * TICK)
-        length = max(.001, math.hypot(dx, dz))
-        if self.monster_floor != 0:
-            self.monster.x += dx / length * step
-            self.monster.z += dz / length * step
-        else:
-            move(self.monster, dx / length * step, dz / length * step, self.doors)
-        if target and self.monster_floor == target.floor and near(self.monster.x, self.monster.z, (target.x, target.z), 1.25):
-            self.eliminate(target, now, self.challenge)
+                x, z = HOUSES[level-1]
+                dest = (x-2, z-1)
+            if math.dist(here, dest) < .45:
+                self.monster_floor = 0 if self.monster_floor else target.floor
+                self.next_route = 0
+                return
+
+        if self.monster_floor or clear:
+            self.waypoint = dest
+            self.next_route = 0
+        elif not self.next_route or math.dist(here, self.waypoint) < .01:
+            anchor = navigation_anchor(here, self.doors)
+            goal = navigation_anchor(dest, self.doors)
+            self.waypoint = anchor if math.dist(anchor, here) > .01 else next_waypoint(anchor, goal, self.doors)
+            self.next_route = now
+        dx, dz = self.waypoint[0]-pos.x, self.waypoint[1]-pos.z
+        length = math.hypot(dx, dz)
+        if length < .001:
+            self.next_route = 0
+            return
+        # Accelerate past sprint speed, retaining small collision-tested steps.
+        step = min(length, min(12, 6.5 + self.hunting*.85)*TICK)
+        pieces = math.ceil(step/.16)
+        for _ in range(pieces):
+            sx, sz = dx/length*step/pieces, dz/length*step/pieces
+            if self.monster_floor:
+                pos.x += sx
+                pos.z += sz
+            else:
+                move(pos, sx, sz, self.doors)
+        if here == (pos.x, pos.z):
+            self.next_route = 0
 
 
 class ShelterRun:
@@ -557,7 +691,7 @@ class ShelterRun:
             self.matches = [m for m in self.matches if m.players and (not m.finished or now - m.finished < 120)]
             await asyncio.sleep(TICK)
 
-    async def join(self, socket: WebSocket, uid: str, name: str, companion: str, practice: bool = False, difficulty: str = "normal"):
+    async def join(self, socket: WebSocket, uid: str, name: str, companion: str, practice: bool = False, difficulty: str = "normal", username=None, photo=None, reports=None):
         if uid in self.connected:
             await socket.close(code=1008, reason="Already connected")
             return
@@ -572,23 +706,39 @@ class ShelterRun:
             if match is None:
                 match = Match(practice=practice, difficulty=difficulty if practice and difficulty in ("easy","hard") else "normal")
                 self.matches.append(match)
-            angle = len(match.players) * 2.39996
-            player = Runner(4 * math.cos(angle), 4 * math.sin(angle), name, companion)
+            player = Runner(0, 0, name, companion)
+            match.spawn(player)
             match.players[uid] = player
             if practice:
                 for index in range(1, MIN_PLAYERS):
-                    angle = index * 2.39996
                     avatar = random.choice(("dragon", "horse", "princess"))
-                    match.players[f"bot-{index}"] = Runner(
-                        4 * math.cos(angle), 4 * math.sin(angle), f"Bot {index}", avatar
+                    bot = Runner(
+                        0, 0, f"Bot {index}", avatar
                     )
+                    match.spawn(bot)
+                    match.players[f"bot-{index}"] = bot
+        match.chat.profiles[uid] = dict(name=username or name, photo=photo)
         self.connected.add(uid)
         if self.task is None or self.task.done():
             self.task = asyncio.create_task(self.clock())
 
+        notices = deque(maxlen=3)
+
         async def send_updates():
+            cursor = 0
+            known = set()
             while uid in match.players:
-                await asyncio.wait_for(socket.send_json(match.snapshot(time.monotonic())), timeout=3)
+                packet = match.snapshot(time.monotonic())
+                chat = match.chat
+                if cursor < chat.serial:
+                    packet["chat"] = chat.visible(uid,player,cursor)
+                    cursor = chat.serial
+                    authors = {e["uid"] for e in packet["chat"] if e["uid"]} - known
+                    packet["profiles"] = {key:chat.profiles[key] for key in authors}
+                    known.update(authors)
+                if notices:
+                    packet["notice"] = notices.popleft()
+                await asyncio.wait_for(socket.send_json(packet), timeout=3)
                 await asyncio.sleep(.1 if match.phase in ("round", "chase") else .25)
             await socket.close(code=1000, reason="Queue again for the next match")
 
@@ -601,6 +751,13 @@ class ShelterRun:
                 if raw == "leave":
                     return True
                 now = time.monotonic()
+                if match.players.get(uid) is not player:
+                    return False
+                if raw.startswith(("chat:", "mute:", "unmute:", "report:")):
+                    notice = await match.chat.command(match,uid,raw,now,reports)
+                    if notice:
+                        notices.append(notice)
+                    continue
                 if len(raw) > 128:
                     await socket.close(code=1008)
                     return False
@@ -608,7 +765,7 @@ class ShelterRun:
                     player.ready = not player.ready
                 elif raw == "interact":
                     match.interact(player, now)
-                elif raw == "jump" and player.alive and not player.crouch and not player.hidden and now >= player.jump_until:
+                elif raw == "jump" and not (match.strike and uid == match.quarry) and player.alive and not player.crouch and not player.hidden and now >= player.jump_until:
                     player.jump_until = now + .65
                 elif len(raw) == 4 and all(axis in "-0+" for axis in raw[:2]) and raw[2:] in ("00", "01", "10", "11"):
                     axes = {"-": -1, "0": 0, "+": 1}
@@ -634,6 +791,8 @@ class ShelterRun:
                     await task
             match.paused = False
             self.connected.discard(uid)
+            if uid in match.players and match.phase!="finished":
+                match.chat.post(f"{name} disconnected.")
             player.connected = False
             player.disconnect_until = time.monotonic() + RECONNECT_TIME
             player.dx = player.dz = 0

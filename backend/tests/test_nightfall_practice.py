@@ -45,3 +45,51 @@ class PracticeTests(unittest.TestCase):
                     break
             self.assertEqual(match.phase, "finished")
             self.assertTrue(all(p.completed <= len(match.used) for p in match.players.values()))
+
+    def test_no_timeout_elimination_and_protected_player(self):
+        match = Match(phase="round", challenge="plaza", started=100, deadline=120)
+        safe = Runner(0, 0, "Safe", "horse")
+        missed = Runner(18, 18, "Missed", "dragon")
+        match.players = {"safe": safe, "missed": missed}
+        for tick in range(401):
+            match.tick(100 + tick*TICK)
+            self.assertEqual((match.monster.x, match.monster.z), (0, -18))
+            self.assertTrue(missed.alive)
+        self.assertEqual(match.phase, "chase")
+        # A delayed server tick must not cause a remote elimination.
+        match.tick(150)
+        self.assertTrue(missed.alive)
+        self.assertEqual(match.snapshot(150)["remaining"], 0)
+        self.assertEqual(match.quarry, "missed")
+        for i in range(400):
+            match.tick(150+(i+1)*TICK)
+            if match.strike:
+                self.assertTrue(missed.alive)
+                break
+        self.assertGreater(match.strike, 0)
+        for j in range(50):
+            match.tick(150+(i+2+j)*TICK)
+        self.assertFalse(missed.alive)
+        self.assertTrue(safe.alive)
+        self.assertEqual(match.phase, "finished")
+
+    def test_hunt_across_stairs_and_tunnel(self):
+        match = Match(phase="chase", started=100, deadline=100)
+        match.players = {
+            "loft": Runner(-11, -10, "Loft", "horse", floor=1),
+            "tunnel": Runner(0, 0, "Tunnel", "dragon", floor=-1),
+            "safe": Runner(0, -18, "Protected", "dragon", safe=True),
+        }
+        caught = set()
+        for i in range(1200):
+            match.tick(100+i*TICK)
+            if match.strike:
+                target = match.players[match.quarry]
+                self.assertEqual(target.floor, match.monster_floor)
+                self.assertLessEqual((target.x-match.monster.x)**2+(target.z-match.monster.z)**2, 1.18**2)
+                caught.add(match.quarry)
+            if match.phase == "finished":
+                break
+        self.assertEqual(caught, {"loft", "tunnel"})
+        self.assertTrue(match.players["safe"].alive)
+        self.assertEqual(match.phase, "finished")

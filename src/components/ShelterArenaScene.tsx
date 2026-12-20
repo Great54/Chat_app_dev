@@ -1,3 +1,5 @@
+import type {Feed as ArenaFeed} from './ArenaChat';
+import { SpectatorCamera } from './spectatorCamera';
 import { useEffect, useRef, useState } from 'react';
 import * as T from 'three';
 import { CHARMS, companionPortrait, type CharmId } from '../utils/mysteryShop';
@@ -31,7 +33,8 @@ export interface ArenaPlayer extends Point {
   survived: number | null;
 }
 
-export interface ArenaSnapshot {
+export interface ArenaSnapshot extends ArenaFeed {
+  weather?:'clear'|'rain'|'storm'|'fog';
   id: string;
   phase: 'lobby' | 'round' | 'chase' | 'finished';
   round: number;
@@ -40,7 +43,7 @@ export interface ArenaSnapshot {
   remaining: number | null;
   elapsed: number;
   doors: boolean[];
-  monster: Point;
+  monster: Point & {target?:string; strike?:number};
   players: ArenaPlayer[];
 }
 
@@ -106,8 +109,8 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
   box(town, 44, .5, 44, '#435c44', 0, -.29, 0);
   box(plaza, 16, .5, 16, '#403d61', 0, -.28, 0);
   box(plaza, 12, .1, 12, '#564a6a', 0, 0, 0);
-  box(town, 42, .07, 4.6, '#4c4a57', 0, 0, 0);
-  box(town, 4.6, .07, 42, '#53525c', 0, 0, 0);
+  const street=box(town, 42, .07, 4.6, '#4c4a57', 0, 0, 0);
+  const path=box(town, 4.6, .07, 42, '#53525c', 0, 0, 0);
   for (const z of [-2.75, 2.75]) box(town, 41, .16, .88, '#8e8491', 0, .04, z);
   for (const x of [-2.75, 2.75]) box(town, .88, .16, 41, '#8e8491', x, .04, 0);
 
@@ -157,8 +160,8 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     box(group,.84,2,.84,'#684146',2.65,6,-1);
     box(group,2.6,.76,.96,'#38385e',1,3,-2.65);
     box(group,2.6,.55,.22,'#585475',1,3.48,-3.12);
-    if (quality==='high' || (quality==='standard' && id===0)) {
-      const lamp=new T.PointLight('#ffbd79',17,8);
+    const lamp=quality==='high' || (quality==='standard' && id===0) ? new T.PointLight('#ffbd79',17,8):null;
+    if(lamp){
       lamp.position.set(0,2,1);
       group.add(lamp);
     }
@@ -182,7 +185,7 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     box(group, 1.08, .16, .36, '#c9c3b7', -2.9, .64, -3);
     box(group, 1.75, .67, .95, '#574932', 2.6, .37, -2.7);
     box(group, 1.65, .08, .93, '#9c9697', 2.6, .74, -2.7);
-    box(group, .95, 1.38, .48, '#68483c', 2.88, .73, .6);
+    const wardrobe=box(group, .95, 1.38, .48, '#68483c', 2.88, .73, .6);
     box(group, 2.1, .08, 1.3, '#834858', 1.3, .15, -1);
     for(let step=0;step<12;step++){
       const height=(step+1)*.216;
@@ -218,7 +221,7 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
       box(group,.07,.55,.07,oak,3.18,1.05,-2.57);
       box(group,.39,.32,.36,'#ffcb82',3.18,1.36,-2.57);
     }
-    return { floor, upper, door, hinge };
+    return { floor, upper, door, hinge, wardrobe, lamp };
   });
   const lamps: T.Mesh<T.BoxGeometry, T.MeshStandardMaterial>[] = [];
   for (const x of [-16, -6, 6, 16]) for (const z of [-3.2, 3.2]) {
@@ -229,7 +232,11 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     lamps.push(light);
     box(town, 1.4, .43, .42, '#715745', x + 1.45, .26, z);
   }
+  const portals=new T.Group();
+  town.add(portals);
   for (const x of [-18, 18]) {
+    const hoop=new T.Mesh(new T.TorusGeometry(1.18,.035,6,40),new T.MeshBasicMaterial({color:'#67e8f9',transparent:true}));
+    hoop.rotation.x=Math.PI/2;hoop.position.set(x,.23,0);portals.add(hoop);
     box(town, 2.6, .14, 2.6, '#45405c', x, .03, 0);
     for (let i = -2; i <= 2; i++) box(town, .1, .12, 2.1, '#9a91b4', x + i * .37, .13, 0);
   }
@@ -348,13 +355,30 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
       parent.add(instances);
     }
   }
-  return { town, plaza, tunnel, homes, lamps, marker, key, monster, watcher, walls };
+  const border=new T.Mesh(new T.TorusGeometry(3.45,.045,6,64),new T.MeshBasicMaterial({color:'#80ffe8',transparent:true}));
+  border.rotation.x=Math.PI/2;marker.add(border);
+  const clouds = new T.Group();
+  if(quality!=='low'){
+    for(let i=0;i<12;i++){
+      const cloud=new T.Sprite(new T.SpriteMaterial({map:haze.map,color:'#8eacff',opacity:.16,transparent:true,depthWrite:false,fog:false}));
+      cloud.position.set((i%6-3)*12,10+i%5,-34+i%3);cloud.scale.set(29,6,1);clouds.add(cloud);
+    }
+    if(quality==='high')for(const lamp of lamps){
+      const cone=new T.Mesh(new T.ConeGeometry(1.8,3.8,16,1,true),new T.MeshBasicMaterial({color:'#ffc789',transparent:true,opacity:.055,depthWrite:false,blending:T.AdditiveBlending}));
+      cone.position.copy(lamp.position);cone.position.y-=1.9;town.add(cone);
+    }
+  }
+  town.add(clouds);
+  return { portals,street,path,grass,crowns,border,clouds,town, plaza, tunnel, homes, lamps, marker, key, monster, watcher, walls };
 }
 
-export default function ShelterArenaScene({ snapshot, subject, preview, angle, quality, pitch=.32, zoom=7.2, onRotate, onZoom }: {
+export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,flashes:true,particles:true}, spectating=false, preview, podium=false, angle, quality, pitch=.32, zoom=7.2, onRotate, onZoom }: {
+  fx?:{shake:boolean;flashes:boolean;particles:boolean};
   snapshot?: ArenaSnapshot;
   subject?: string;
-  preview?: CharmId;
+  spectating?: boolean;
+  preview?: CharmId | 'watcher';
+  podium?: boolean;
   angle: number;
   zoom?: number;
   pitch?: number;
@@ -363,8 +387,8 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
   quality: 'standard' | 'low' | 'high';
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ snapshot, subject, angle, zoom, pitch });
-  latest.current = { snapshot, subject, angle, zoom, pitch };
+  const latest = useRef({ snapshot, subject, angle, zoom, pitch, spectating, fx });
+  latest.current = { snapshot, subject, angle, zoom, pitch, spectating, fx };
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -372,7 +396,7 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
     if (!element) return;
     let renderer: T.WebGLRenderer;
     try {
-      renderer = new T.WebGLRenderer({ antialias: quality !== 'low', powerPreference: 'high-performance' });
+      renderer = new T.WebGLRenderer({ alpha:podium, antialias: quality !== 'low', powerPreference: 'high-performance' });
     } catch {
       setUnavailable(true);
       return;
@@ -400,6 +424,20 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
     rim.position.set(6,8,-9);
     scene.add(rim);
     const stage = preview ? null : createStage(scene, quality);
+    // Two fixed-size draw buffers, independent of the number of runners.
+    function pool(n:number,size:number,color:string) {
+      const geometry=new T.BufferGeometry();
+      const data=new T.BufferAttribute(new Float32Array(n*3),3).setUsage(T.DynamicDrawUsage);
+      geometry.setAttribute('position',data);
+      const points=new T.Points(geometry,new T.PointsMaterial({color,size,transparent:true,depthWrite:false,blending:T.AdditiveBlending}));
+      points.frustumCulled=false;scene.add(points);
+      geometry.setDrawRange(0,0);
+      return {data,points,geometry};
+    }
+    const air=pool(quality==='high'?700:240,.055,'#ffe696'),sparks=pool(96,.082,'#ffdfad');
+    const magic=pool(80,.07,'#9dfaff');
+    const crowd=Array.from({length:40},()=>new T.Box3());
+    const candidates:T.Box3[]=[];
     const avatars = new Map<string, ReturnType<typeof arenaRig>>();
     const ray = new T.Raycaster();
     const direction = new T.Vector3();
@@ -420,6 +458,34 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
 
     const display = preview ? arenaRig(preview) : null;
     if (display) scene.add(display.object);
+    const celebration=new T.Group();
+    if(podium){
+      renderer.setClearColor('#0d122e',0);
+      scene.add(celebration);
+      for(const [radius,y,height,color] of [
+        [1.68,-.32,.19,0x5c3b93],[1.56,-.195,.075,0xffb637],
+        [1.48,-.115,.13,0x38255a],[1.46,-.039,.038,0xffe6a5]
+      ]){
+        const disc=new T.Mesh(new T.CylinderGeometry(radius,radius+.04,height,64),
+          new T.MeshStandardMaterial({color,metalness:.42,roughness:.32}));
+        disc.position.y=y;
+        scene.add(disc);
+      }
+      for(const radius of [1.47,1.54]){
+        const ring=new T.Mesh(new T.TorusGeometry(radius,.012,8,96),new T.MeshBasicMaterial({color:'#ffcf75'}));
+        ring.position.set(0,1.19,-.88);
+        scene.add(ring);
+      }
+      const sparkles=new T.InstancedMesh(new T.OctahedronGeometry(.035),new T.MeshBasicMaterial({color:'#ffdb86'}),115);
+      for(let i=0;i<sparkles.count;i++){
+        const r=1.65+(i%13)/9;
+        sparkles.setMatrixAt(i,new T.Matrix4().makeScale(.65,1.9,.65).setPosition(Math.sin(i*2.4)*r,(i*.73)%3.7,Math.cos(i*2.4)*r));
+      }
+      celebration.add(sparkles);
+      const key=new T.PointLight('#ffe0a3',18,8);
+      key.position.set(-2,3,2);
+      scene.add(key);
+    }
     const focus = new T.Vector3();
     const gaze = new T.Vector3();
     let renderedFrames = 0;
@@ -428,6 +494,12 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
     const boxes: number[][]=[];
     const origin=new T.Vector3();
     const tunnelWalls=stage?.tunnel.children.filter(n=>n instanceof T.Mesh) ?? [];
+    const spectatorCamera=new SpectatorCamera();
+    let previousSubject:string|undefined;
+    scene.updateMatrixWorld(true);
+    const bounds=(part:T.Object3D)=>new T.Box3().setFromObject(part).expandByScalar(.18);
+    const roomBounds=stage?.walls.map(bounds)??[];
+    const tunnelBounds=tunnelWalls.map(bounds);
     const resize = () => {
       const width = Math.max(1, element.clientWidth), height = Math.max(1, element.clientHeight);
       camera.aspect = width / height;
@@ -445,15 +517,28 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
       const interpolation = 1 - Math.exp(-11 * dt);
       last = time;
       const { snapshot: state, subject: subjectId, angle: facing } = latest.current;
-      rotation += (facing - rotation) * interpolation;
+      const caught=state?.monster.strike && state.monster.target===subjectId;
+      if(caught){
+        const side=Math.atan2(state.monster.x-focus.x,state.monster.z-focus.z)+Math.PI/2;
+        rotation+=Math.atan2(Math.sin(side-rotation),Math.cos(side-rotation))*interpolation;
+      } else if(display) rotation+=(facing-rotation)*interpolation;
+      else rotation+=Math.atan2(Math.sin(facing-rotation),Math.cos(facing-rotation))*interpolation;
       elevation+=(latest.current.pitch-elevation)*interpolation;
       if (display) {
-        display.object.rotation.y = rotation;
+        display.object.rotation.y = podium ? Math.sin(seconds*.88)*.48 : rotation;
+        celebration.rotation.y=seconds*.14;
+        if(podium && quality!=='low' && latest.current.fx.particles){
+          for(let i=0;i<80;i++)sparks.data.setXYZ(i,Math.sin(i*1.8)*2.2,3.7-(seconds*.86+i*.71)%4,Math.cos(i*1.57)*1.3);
+          sparks.data.needsUpdate=true;sparks.geometry.setDrawRange(0,80);
+        }
         display.move(seconds,dt);
-        camera.position.set(0, 2.15, 5.6);
+        camera.position.set(0, 2.15, podium ? 5.45 : 5.6);
         camera.lookAt(0, .95, 0);
       }
       if (stage) {
+        const {particles,flashes,shake}=latest.current.fx;
+        const rich=quality!=='low' && particles;
+        let emitted=0,glints=0;
         const players = state?.players ?? [];
         const lobby = state?.phase === 'lobby';
         stage.plaza.visible = lobby;
@@ -482,11 +567,35 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
           const speed = Math.hypot(player.x - object.position.x, player.z - object.position.z) * interpolation / Math.max(dt,.001);
           object.position.x += (player.x - object.position.x) * interpolation;
           object.position.z += (player.z - object.position.z) * interpolation;
+          if(Math.hypot(player.x-object.position.x,player.z-object.position.z)>9)object.position.set(player.x,player.elevation??0,player.z);
           const jump = player.jump > 0 ? Math.sin(Math.PI * Math.min(1, player.jump / .65)) * .85 : 0;
           const height = (player.elevation ?? (player.floor === -1 ? -3 : player.floor ? 2.65 : .1)) + jump;
           object.visible = (player.floor === -1) === underground;
           object.position.y += (height - object.position.y) * interpolation;
-          object.scale.y += ((player.hidden ? .48 : player.crouch ? .7 : 1) - object.scale.y) * interpolation;
+          const meta=object.userData;
+          if(!player.alive)meta.out??=seconds;
+          const fade=player.alive?1:Math.max(0,1-(seconds-meta.out)/.72);
+          // Fit the articulated body inside its footprint. Wing tips remain cosmetic.
+          const scale=player.companion==='horse'||player.companion==='dragon'?.77:.81;
+          object.scale.x=object.scale.z=fade*scale;
+          object.rotation.x=T.MathUtils.damp(object.rotation.x,Math.min(.15,speed*.019),9,dt);
+          if(rich && player.alive && object.visible && object.position.distanceToSquared(focus)<100
+            && /dragon|moth|mage|phoenix|fairy|spirit/.test(player.companion)){
+            for(const sign of [-1,1])magic.data.setXYZ(glints++,object.position.x+sign*.52*Math.cos(seconds*2),
+              height+.85+.17*Math.sin(seconds*3),object.position.z+sign*.52*Math.sin(seconds*2));
+          }
+          const landed=meta.airborne && !jump;
+          meta.airborne=!!jump;
+          if(rich && object.visible && object.position.distanceToSquared(focus)<144 && (landed || speed>3 || !player.alive && fade>0)){
+            const n=landed?10:!player.alive?16:speed>6?5:2;
+            for(let j=0;j<n && emitted<96;j++){
+              const a=seconds*3+j*2.4,r=(j+1)/n;
+              sparks.data.setXYZ(emitted++,object.position.x+.36*Math.cos(a)-Math.sin(object.rotation.y)*r*.65,
+                height+(player.alive?r*.29:r*2.2),object.position.z+.36*Math.sin(a)-Math.cos(object.rotation.y)*r*.65);
+            }
+          }
+          object.scale.y +=  ((player.hidden ? .48 : player.crouch ? .7 : 1)*scale - object.scale.y) * interpolation;
+          if(!player.alive)object.scale.y=Math.min(object.scale.y,fade);
           if (speed > .3) {
             const delta = Math.atan2(player.x-object.position.x,player.z-object.position.z)-object.rotation.y;
             object.rotation.y += Math.atan2(Math.sin(delta),Math.cos(delta))*interpolation;
@@ -497,24 +606,94 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
               (player.elevation??0)>.12 && (player.elevation??0)<2.64);
         }
 
+        magic.geometry.setDrawRange(0,glints);
+        magic.data.needsUpdate=true;
+        sparks.geometry.setDrawRange(0,emitted);
+        sparks.data.needsUpdate=true;
         const view = subjectId ? avatars.get(subjectId)?.object.position : undefined;
         gaze.set(view?.x ?? 0, view?.y ?? 0, view?.z ?? 0);
-        focus.lerp(gaze, interpolation);
+        const watching=latest.current.spectating && !!subjectId;
+        for(const home of stage.homes){
+          // Reveal the watched player when their hiding pose is inside the cabinet.
+          home.wardrobe.visible=!watching || !roomBounds[stage.walls.indexOf(home.wardrobe)]?.containsPoint(
+            origin.copy(gaze).setY(gaze.y+.55));
+        }
+        const switched=watching && previousSubject!==subjectId;
+        previousSubject=subjectId;
+        if(watching) focus.copy(gaze); // The actor is already interpolated. Never fly through walls between players.
+        else focus.lerp(gaze, interpolation);
         const chase = state?.phase === 'chase';
         const darkness = 1 - (state?.round ?? 0) * .075;
         ambient.intensity = lobby ? 2.5 : 1.55 * darkness;
         fog.density = .022 + (state?.round ?? 0) * .003;
-        const indoor=houses.some(h=>Math.abs(h.x-focus.x)<4 && Math.abs(h.z-focus.z)<4);
+        const house=houses.findIndex(h=>Math.abs(h.x-focus.x)<4 && Math.abs(h.z-focus.z)<4);
+        const indoor=house>=0;
+        const rain=state?.weather==='rain'||state?.weather==='storm';
+        const storm=state?.weather==='storm';
+        const pulse=Math.sin(seconds*1.9);
+        const threat=chase && state?Math.max(0,1-Math.hypot(state.monster.x-focus.x,state.monster.z-focus.z)/9):0;
+        fog.density+=(state?.weather==='fog'?.017:rain?.006:0)+(rich?.002*Math.sin(seconds*.38):0);
+        light.intensity=1.85+(flashes && storm && (state?.elapsed??0)%17===8?.85:0);
+        stage.street.material.roughness=stage.path.material.roughness=rain?.16:.85;
+        stage.clouds.position.x=rich?Math.sin(seconds*.08)*9:0;
+        stage.grass.position.x=rich?.07*pulse:0;
+        stage.crowns.position.x=rich?.16*Math.sin(seconds*.95):0;
+        stage.portals.position.y=rich?.08*pulse:0;
+        stage.border.material.opacity=rich?.74+.23*pulse:1;
+        const inside=indoor||underground;
+        const count=!rich||lobby?0:inside?42:rain?air.data.count:65;
+        air.geometry.setDrawRange(0,count);
+        air.points.material.color.set(inside?'#ffe6bf':rain?'#b2dbff':'#ffde62');
+        air.points.material.opacity=inside?.36:rain?.51:.8;
+        air.points.material.size=inside?.023:rain?.045:.075;
+        for(let j=0;j<count;j++){
+          const x=focus.x+(j*.618034%1-.5)*(inside?6:23)+Math.sin(seconds*.43+j)*.44;
+          const z=focus.z+(j*.38197+j*.117%1)%1*(inside?6:23)-(inside?3:11.5);
+          const y=inside?focus.y+1+Math.sin(seconds*.4+j):rain?10-(seconds*8+j*.823)%10:1.1+.8*Math.sin(seconds+j);
+          air.data.setXYZ(j,x,y,z);
+        }
+        air.data.needsUpdate=true;
         const climbing=indoor && focus.y>.15 && focus.y<2.6;
         camera.fov=T.MathUtils.damp(camera.fov,climbing?80:indoor?69:61,7,dt);
         camera.updateProjectionMatrix();
-        const range=Math.min(latest.current.zoom,underground?2.3:indoor?3.35:12);
+        const range=Math.min(watching?Math.max(2.3,latest.current.zoom):latest.current.zoom,underground?2.3:indoor?3.35:12);
         pivot.copy(focus);
         pivot.y+=underground?1.05:1.28;
         if(indoor && focus.y<1.1 && !climbing) pivot.y=Math.min(2.18,pivot.y);
         direction.set(Math.sin(rotation)*Math.cos(elevation),Math.sin(elevation),Math.cos(rotation)*Math.cos(elevation));
         let limit=direction.y<0?(pivot.y-(underground?-2.8:.26))/-direction.y:Infinity;
-        if(!lobby){
+        if(watching && !lobby){
+          const actor=avatars.get(subjectId)!.object;
+          pivot.y=focus.y+Math.max(.62,actor.scale.y*1.03);
+          if(indoor && focus.y<1.1) pivot.y=Math.min(pivot.y,2.1);
+          const room=underground?'tunnel':String(house);
+          // Only the hinged doors move. Reuse the bounds of all static furniture.
+          for(const home of stage.homes){
+            home.hinge.updateWorldMatrix(true,true);
+            const i=stage.walls.indexOf(home.door);
+            if(i>=0) roomBounds[i].setFromObject(home.door).expandByScalar(.18);
+          }
+          const desired=range;
+          candidates.length=0;
+          candidates.push(...(underground?tunnelBounds:roomBounds));
+          let used=0;
+          for(const [id,other] of avatars){
+            const at=other.object.position;
+            if(id===subjectId || !other.object.visible || at.distanceToSquared(focus)>36 || used===40)continue;
+            const box=crowd[used++];
+            box.min.set(at.x-.43,at.y,at.z-.43);box.max.set(at.x+.43,at.y+1.85,at.z+.43);
+            candidates.push(box);
+          }
+          limit=spectatorCamera.place(pivot,direction,candidates,
+            subjectId,room,rotation,indoor||underground?T.MathUtils.clamp(elevation,-.12,.29):elevation,desired,time);
+          if(limit<1.85){
+            // In a dense crowd retain architectural collision and choose a wider shot.
+            limit=spectatorCamera.place(pivot,direction,underground?tunnelBounds:roomBounds,
+              subjectId,room,rotation,indoor?.09:elevation,desired,time+200);
+          }
+          if(switched || boom<1.65) boom=limit;
+          if(direction.y<0) limit=Math.min(limit,(pivot.y-(underground?-2.8:.26))/-direction.y);
+        } else if(!lobby){
           const obstacles=underground?tunnelWalls:stage.walls;
           for(const offset of [0,-.17,.17]){
             origin.copy(pivot);
@@ -528,13 +707,25 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
         }
         boom=Math.max(.04,Math.min(limit,boom+(range-boom)*(1-Math.exp(-5*dt))));
         const distance=boom;
+        if(watching){
+          camera.fov=Math.max(camera.fov,Math.min(109,2*Math.atan(1.42/Math.max(.1,distance))*180/Math.PI));
+          camera.updateProjectionMatrix();
+        }
         camera.position.copy(pivot).addScaledVector(direction,distance);
+        if(shake && threat)camera.position.y+=Math.sin(seconds*38)*.035*threat;
         camera.lookAt(origin.copy(pivot).addScaledVector(direction,-1));
         camera.updateMatrixWorld();
         boxes.length=0;
         for (const [id,actor] of avatars) {
           const label=actor.object.children[1];
           const d=actor.object.position.distanceTo(camera.position);
+          if(watching && id!==subjectId){
+            // A nearby avatar can fill the entire view when bots share a hiding spot.
+            screen.copy(actor.object.position);
+            screen.y+=actor.object.scale.y;
+            if(ray.ray.set(camera.position,origin.copy(direction).negate()).distanceToPoint(screen)<.92
+              && screen.distanceTo(camera.position)<distance+.55) actor.object.visible=false;
+          }
           if(label){
             label.visible=false;
             if(id!==subjectId && actor.object.visible && d>2 && d<22){
@@ -551,23 +742,30 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
           }
           if(id!==subjectId && d<1.34) actor.object.visible=false;
         }
-        if (subjectId && avatars.has(subjectId)) avatars.get(subjectId)!.object.visible = distance>1.42;
+        if (subjectId && avatars.has(subjectId)) avatars.get(subjectId)!.object.visible = watching || distance>1.42;
         stage.monster.visible = Boolean(state && !lobby && (state.monster.floor === -1) === underground);
         if (state) {
           const creature = stage.monster;
+          if(!chase) creature.position.set(state.monster.x,state.monster.floor===-1?-3:state.monster.floor?2.65:0,state.monster.z);
           creature.position.x += (state.monster.x - creature.position.x) * interpolation;
           creature.position.z += (state.monster.z - creature.position.z) * interpolation;
           creature.position.y += ((state.monster.floor === -1 ? -3 : state.monster.floor ? 2.65 : 0) - creature.position.y) * interpolation;
           const dx = state.monster.x - creature.position.x, dz = state.monster.z - creature.position.z;
           if (Math.hypot(dx, dz) > .06) creature.rotation.y = Math.atan2(dx, dz);
-          stage.watcher.move(seconds,dt,Math.hypot(dx,dz)*10);
+          const victim=players.find(p=>p.id===state.monster.target);
+          const strike=state.monster.strike??0;
+          if(strike && victim) creature.rotation.y=Math.atan2(victim.x-creature.position.x,victim.z-creature.position.z);
+          creature.rotation.x=strike ? -.25+Math.pow(strike/.65,3)*1.12 : 0;
+          if(chase) stage.watcher.move(seconds,dt,Math.hypot(dx,dz)*10);
+          else stage.watcher.move(0,.05,0);
           stage.homes.forEach((home, index) => {
             const selected = state.target === index;
             const highlight = state.challenge === 'shelter' || (selected && ['blue-door', 'upstairs', 'key', 'symbol', 'escape'].includes(state.challenge));
             home.hinge.rotation.y += ((state.doors[index] ? Math.PI * .49 : 0) - home.hinge.rotation.y) * interpolation;
             home.door.material.color.set(selected && state.challenge === 'blue-door' ? '#347ced' : '#784b38');
             home.floor.material.emissive.set(highlight ? state.challenge === 'symbol' ? '#e9b64e' : '#7662dc' : '#000000');
-            home.floor.material.emissiveIntensity = chase ? .1 : .44;
+            home.floor.material.emissiveIntensity = chase ? .1 : .44+(rich?.1*pulse:0);
+            if(home.lamp)home.lamp.intensity=flashes && chase && Math.sin(seconds*9+index)>.94?12:17;
             home.upper.visible = true;
           });
           stage.marker.visible = state.challenge === 'plaza' || state.challenge === 'cross';
@@ -578,7 +776,7 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
         }
         stage.lamps.forEach((lamp, index) => {
           lamp.material.emissive.set(chase ? '#ff251b' : '#ffb85b');
-          lamp.material.emissiveIntensity = Math.sin(seconds * 13 + index * 2) > .91 ? .48 : 2;
+          lamp.material.emissiveIntensity = flashes && Math.sin(seconds * 9 + index * 2) > .97-threat*.15 ? .48 : 2;
         });
       }
       renderedFrames++;
@@ -594,7 +792,7 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
       renderer.dispose();
       renderer.domElement.remove();
     };
-  }, [preview, quality]);
+  }, [preview, quality,podium]);
 
   const drag = useRef({x:0,y:0});
   return <div ref={host}
@@ -605,8 +803,8 @@ export default function ShelterArenaScene({ snapshot, subject, preview, angle, q
       onRotate?.((drag.current.x-event.clientX)*.007,(event.clientY-drag.current.y)*.005);
       drag.current={x:event.clientX,y:event.clientY};
     }} aria-label={preview ? '3D companion preview' : '3D multiplayer arena'}
-    className={`relative w-full overflow-hidden rounded-2xl bg-[#15172c] ${preview ? 'h-44' : 'arena-world touch-none'}`}>
-    {unavailable && (preview ? <img src={companionPortrait(preview)} alt={CHARMS[preview].name} className="mx-auto h-full object-contain" />
+    className={`relative w-full overflow-hidden rounded-2xl bg-[#15172c] ${preview ? podium ? 'night-stage' : 'h-44' : 'arena-world touch-none'}`}>
+    {unavailable && (preview && preview!=='watcher' ? <img src={companionPortrait(preview)} alt={CHARMS[preview].name} className="mx-auto h-full object-contain" />
       : <p role="alert" className="p-5 text-sm">This device could not start the 3D renderer. Try Low graphics or a WebGL-capable device.</p>)}
   </div>;
 }

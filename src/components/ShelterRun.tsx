@@ -1,3 +1,4 @@
+import ArenaChat from './ArenaChat';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchArenaInventory } from '../utils/arenaInventory';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
@@ -62,8 +63,14 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   const [sprint, setSprint] = useState(false);
   const [settings, setSettings] = useState(false);
   const [quality, setQuality] = useState<'standard' | 'low' | 'high'>('standard');
+  const [mix,setMix]=useState({music:.65,effects:.8,ambience:.45,chat:.35});
+  const [fx,setFx]=useState(()=>{
+    const enabled=!window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    return {shake:enabled,flashes:enabled,particles:enabled};
+  });
   const [sound, setSound] = useState(true);
-  const [spectator, setSpectator] = useState(0);
+  const [spotlight,showWinner]=useState(0);
+  const [spectator, setSpectator] = useState<string>();
   const [stick, setStick] = useState({ x: 0, y: 0 });
   const dialog = useRef<HTMLDialogElement>(null);
   const keys = useRef(new Set<string>());
@@ -74,13 +81,27 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   const audio = useRef<AudioContext | null>(null);
   const connection = shelterRunConnection();
   const soundState = useRef({ snapshot, userId });
-  soundState.current = { snapshot, userId };
+
   const currentRound = snapshot?.round;
   const phase = snapshot?.phase;
   const self = snapshot?.players.find(player => player.id === userId);
   const eliminated = self?.alive === false;
   const alive = snapshot?.players.filter(player => player.alive) ?? [];
-  const subject = eliminated ? alive[spectator % Math.max(1, alive.length)]?.id : userId;
+  const winner=alive[spotlight%Math.max(1,alive.length)];
+  useEffect(()=>{
+    if(phase!=='finished' || alive.length<2) return;
+    const timer=window.setInterval(()=>showWinner(i=>(i+1)%alive.length),5000);
+    return ()=>window.clearInterval(timer);
+  },[phase,alive.length]);
+  const [spectating,setSpectating]=useState(false);
+  useEffect(()=>{
+    if(!eliminated){setSpectating(false);return;}
+    const transition=window.setTimeout(()=>setSpectating(true),700);
+    return ()=>window.clearTimeout(transition);
+  },[eliminated]);
+  const watchedIndex=Math.max(0,alive.findIndex(player=>player.id===spectator));
+  const subject = eliminated && spectating ? alive[watchedIndex]?.id : userId;
+  soundState.current = {snapshot,userId:subject??userId};
   const [title, rule] = challenges[snapshot?.challenge ?? 'shelter'];
   const ranking = snapshot ? [...snapshot.players].sort((a, b) => Number(b.alive) - Number(a.alive)
     || (b.survived ?? snapshot.elapsed) - (a.survived ?? snapshot.elapsed) || b.completed - a.completed) : [];
@@ -117,7 +138,15 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     const active = new WebSocket(config.url);
     socket.current = active;
     active.onopen = () => active.send(JSON.stringify({ token: config.token, companion, mode, difficulty }));
-    active.onmessage = event => setSnapshot(JSON.parse(event.data) as ArenaSnapshot);
+    // Rendering can skip a frame during WebGL startup. Preserve chat deltas.
+    let feed:NonNullable<ArenaSnapshot['chat']>=[];
+    let profiles:NonNullable<ArenaSnapshot['profiles']>={};
+    active.onmessage = event => {
+      const next=JSON.parse(event.data) as ArenaSnapshot;
+      if(next.chat?.length)feed=feed.concat(next.chat).slice(-80);
+      if(next.profiles)profiles={...profiles,...next.profiles};
+      setSnapshot({...next,chat:feed,profiles});
+    };
     active.onclose = event => setError(event.reason || (event.code === 1008
       ? 'The server rejected this session. Sign in again to join.'
       : 'Connection lost. Reconnect within 25 seconds to return to a live match.'));
@@ -127,6 +156,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       setStick({ x: 0, y: 0 });
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.target instanceof HTMLInputElement || event.key==="Enter") return;
       if (event.target instanceof HTMLButtonElement && event.code === 'Space') return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) event.preventDefault();
       keys.current.add(event.code);
@@ -144,6 +174,10 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     window.addEventListener('blur', stop);
     document.addEventListener('visibilitychange', stop);
     const input = window.setInterval(() => {
+      if(document.activeElement instanceof HTMLInputElement){
+        send('0000');
+        return;
+      }
       const held = keys.current;
       const direction = (a: string, b: string) => Number(held.has(a) || held.has(b));
       const x = direction('KeyD', 'ArrowRight') - direction('KeyA', 'ArrowLeft') + thumb.current.x;
@@ -165,6 +199,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       send(encode(moveX) + encode(moveZ) + Number(controls.current.sprint || held.has('ShiftLeft') || held.has('ShiftRight')) + Number(controls.current.crouch));
     }, 75);
     return () => {
+      active.onmessage=null;
       active.onclose = null;
       active.close();
       if (socket.current === active) socket.current = null;
@@ -198,7 +233,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       tone.type = urgent ? 'triangle' : 'sine';
       tone.frequency.setValueAtTime(beat++ === 0 ? 208 : urgent ? [70,88,105,83,70,88,66,55][beat%8] : 48, now);
       tone.frequency.exponentialRampToValueAtTime(urgent ? 39 : 34, now + .42);
-      volume.gain.setValueAtTime(.08 / Math.max(1, watcherDistance / 5), now);
+      volume.gain.setValueAtTime(.08*mix.music / Math.max(1, watcherDistance / 5), now);
       volume.gain.exponentialRampToValueAtTime(.001, now + .48);
       tone.connect(volume).connect(panner).connect(ctx.destination);
       tone.start(now);
@@ -208,7 +243,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     if (phase === 'finished') return;
     const timer = window.setInterval(pulse, phase === 'chase' ? 475 : 1600);
     return () => window.clearInterval(timer);
-  }, [phase, currentRound, sound]);
+  }, [phase, currentRound, sound,mix.music]);
 
   useEffect(()=>{
     if (mode==='bots' && snapshot && snapshot.phase!=='finished') send(settings ? 'pause' : 'resume');
@@ -243,33 +278,76 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       oscillator.type='triangle';
       oscillator.frequency.setValueAtTime(frequency,now);
       oscillator.frequency.exponentialRampToValueAtTime(end,now+duration);
-      gain.gain.setValueAtTime(volume,now);
+      gain.gain.setValueAtTime(volume*mix.effects,now);
       gain.gain.exponentialRampToValueAtTime(.0001,now+duration);
-      oscillator.connect(gain).connect(ctx.destination);
+      const pan=ctx.createStereoPanner();
+      if(frequency===77 && watched && snapshot){
+        const angle=controls.current.camera;
+        pan.pan.value=Math.tanh(((snapshot.monster.x-watched.x)*Math.cos(angle)-(snapshot.monster.z-watched.z)*Math.sin(angle))/4);
+      }
+      oscillator.connect(gain).connect(pan).connect(ctx.destination);
       oscillator.start(now);
       oscillator.stop(now+duration);
     }
     const doors=snapshot.doors.join();
     if (previous.doors && previous.doors!==doors) note(310,55,.32,.12);
     if (Math.hypot(watched.x-previous.x,watched.z-previous.z)>.08 && !watched.jump && now>previous.step) {
-      note(115,36,.11,.07);
+      const wood=houses.some(h=>Math.abs(watched.x-h.x)<4 && Math.abs(watched.z-h.z)<4);
+      const grass=Math.min(Math.abs(watched.x),Math.abs(watched.z))>3.2;
+      note(wood?190:grass?82:125,wood?74:grass?31:50,wood?.15:.09,.07);
       previous.step=now+(sprint ? .22 : .34);
     }
     const distance=Math.hypot(watched.x-snapshot.monster.x,watched.z-snapshot.monster.z);
-    if (distance<9 && now>previous.growl) {
+    if (phase==="chase" && distance<9 && now>previous.growl) {
       note(77,26,.65,.18/(1+distance));
+      note(60,29,.19,.12/(1+distance));
       previous.growl=now+.75;
     }
     if (snapshot.remaining!==previous.remaining && snapshot.remaining!==null) {
       if (snapshot.remaining<=5) note(740,590,.18,.06);
-      if (snapshot.remaining%2===0) note([110,130.81,103.83,98][snapshot.remaining/2%4],82,2,.024);
+      if (snapshot.remaining%2===0 && mix.music) note([110,130.81,103.83,98][snapshot.remaining/2%4],82,2,.024*mix.music);
     }
     Object.assign(previous,{x:watched.x,z:watched.z,doors,remaining:snapshot.remaining});
   },[snapshot,watched,playing,sound,sprint]);
 
+  const danger=watched && phase==='chase' && snapshot ? Math.max(0,1-Math.hypot(watched.x-snapshot.monster.x,watched.z-snapshot.monster.z)/11):0;
+  const cue=useRef({safe:false,dead:false,beat:0,thunder:-1});
+  useEffect(()=>{
+    const ctx=audio.current;
+    if(!ctx || !sound || !snapshot)return;
+    const c=cue.current;
+    if(self?.safe && !c.safe)chime(ctx,660,mix.effects);
+    if(eliminated && !c.dead)chime(ctx,96,mix.effects,1.2);
+    c.safe=!!self?.safe;c.dead=eliminated;
+    if(danger && ctx.currentTime>c.beat){
+      chime(ctx,66,mix.effects*danger,.23);
+      chime(ctx,53,mix.effects*danger,.21,.15);
+      c.beat=ctx.currentTime+1.1-.68*danger;
+    }
+    if(snapshot.weather==='storm' && snapshot.elapsed%17===8 && c.thunder!==snapshot.elapsed){
+      c.thunder=snapshot.elapsed;chime(ctx,47,mix.ambience,2);
+    }
+  },[snapshot,sound]);
+  useEffect(()=>{
+    const ctx=audio.current;
+    if(!ctx || !sound || !phase)return;
+    if(phase==='finished'){
+      if(winner)[392,494,587,784,988].forEach((n,i)=>chime(ctx,n,mix.music,.8,i*.18));
+      return;
+    }
+    const rain=snapshot?.weather==='rain'||snapshot?.weather==='storm';
+    const buffer=ctx.createBuffer(1,ctx.sampleRate*3,ctx.sampleRate);
+    const samples=buffer.getChannelData(0);
+    for(let i=0;i<samples.length;i++)samples[i]=(Math.random()*2-1)*(.8+.2*Math.sin(i*2*Math.PI/samples.length));
+    const source=ctx.createBufferSource(),filter=ctx.createBiquadFilter(),gain=ctx.createGain();
+    source.buffer=buffer;source.loop=true;filter.frequency.value=rain?2800:340;
+    gain.gain.value=mix.ambience*.085;
+    source.connect(filter).connect(gain).connect(ctx.destination);source.start();
+    return ()=>source.stop();
+  },[sound,phase,snapshot?.weather,mix.ambience]);
   function join() {
     if (!connection || !companion || inventoryError) return;
-    if (sound && typeof AudioContext !== 'undefined') {
+    if (typeof AudioContext !== 'undefined') {
       audio.current ??= new AudioContext();
       void audio.current.resume();
     }
@@ -287,7 +365,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     setSprint(false);
     setCamera(0); setBehind(false); heading.current=null;
     setSettings(false);
-    setSpectator(0);
+    setSpectating(false); setSpectator(undefined); showWinner(0);
   }
 
   function placeStick(event: PointerEvent<HTMLDivElement>) {
@@ -323,6 +401,8 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
         </select>
       </label>
       <label className="flex items-center gap-2"><input type="checkbox" checked={sound} onChange={event => setSound(event.target.checked)} /> Arena audio</label>
+      {Object.entries(mix).map(([k,v])=><label key={k} className="capitalize">{k} <input type="range" min="0" max="1" step=".05" value={v} onChange={e=>setMix({...mix,[k]:+e.target.value})}/></label>)}
+      {Object.entries(fx).map(([k,v])=><label key={k}><input type="checkbox" checked={v} onChange={()=>setFx({...fx,[k]:!v})}/> {k==='shake'?'Camera shake':k==='flashes'?'Flashing lights':'Intense effects'}</label>)}
       {attempt > 0 && <span className="text-xs text-indigo-200">{mode==='bots' ? 'Practice paused.' : 'Live rounds keep running while settings are open.'}</span>}
     </div>}
     {!attempt ? <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_16rem]">
@@ -363,33 +443,52 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       {error ? <div role="alert" className="rounded-xl bg-rose-950 p-3">
         <p>{error}</p><button type="button" onClick={join} className="mt-2 rounded-lg bg-white/15 px-3 py-2">Reconnect</button>
       </div> : !snapshot ? <p role="status" className="rounded-xl bg-white/10 p-4">Connecting to the waiting lobby…</p> : <>
+        <ArenaChat key={snapshot.id} packet={snapshot} userId={userId} send={send} spectator={eliminated && phase!=='finished'}
+          stop={()=>{keys.current.clear();clearStick();send('0000')}} notify={()=>{if(sound)chime(audio.current,780,mix.chat)}}/>
         {phase === 'lobby' ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/10 p-3">
           <div><strong>{mode === 'bots' ? 'You + 9 bots' : `${snapshot.players.length}/40 players`}</strong>
             <p className="text-sm text-indigo-200">{snapshot.remaining == null ? 'Waiting for 10 ready players' : `Starting in ${seconds(snapshot.remaining)}`}</p>
           </div>
           <button type="button" onClick={() => send('ready')} aria-pressed={self?.ready} className="rounded-xl bg-indigo-300 px-3 py-2 font-bold text-slate-950">{self?.ready ? 'Ready' : 'Set ready'}</button>
-        </div> : phase === 'finished' ? <div className="night-results rounded-xl bg-violet-950 p-4">
-          <h3 className="text-xl font-extrabold">{self?.alive?'🏆 You survived! · ':''}{alive.length ? (alive.length === 1 ? `${alive[0].name} wins` : `${alive.length} survivors`) : 'The Watcher won'}</h3>
-          <p className="text-sm text-violet-200">{seconds(snapshot.elapsed)} · {snapshot.players.length} participants</p>
-          {alive[0] && <img src={companionPortrait(alive[0].companion as CharmId) ?? companionPortrait('dragon')} alt={companionName(alive[0].companion)} className="mt-2 size-20 object-contain" />}
-          {self && <p>#{ranking.indexOf(self)+1} · {seconds(self.survived ?? snapshot.elapsed)} survived · {self.completed} tasks</p>}
-          <ol className="mt-2 max-h-44 list-decimal space-y-1 overflow-y-auto pl-5 text-sm">
-            {ranking.map(player => <li key={player.id}>{player.name} · {companionName(player.companion)} · {seconds(player.survived ?? snapshot.elapsed)} · {player.completed} completed</li>)}
-          </ol>
+        </div> : phase === 'finished' ? <div className="night-results">
+          <section className="night-awards">
+            <div className="night-laurel">✦　{alive.length>1?alive.length+' JOINT WINNERS':winner?'ARENA CHAMPION':'NO SURVIVORS'}　✦</div>
+            <h3>{winner?.name??'The Watcher'}</h3>
+            <p>{winner?companionName(winner.companion):'The village fell to darkness'}</p>
+            <ShelterArenaScene podium preview={winner?winner.companion as CharmId:'watcher'} angle={0} quality={quality}/>
+            {alive.length>1 && <div className="night-winners">{alive.map((p,i)=>
+              <button key={p.id} aria-pressed={winner===p} onClick={()=>showWinner(i)}>
+                <img alt="" src={companionPortrait(p.companion as CharmId)}/>{p.name}
+              </button>)}</div>}
+          </section>
+          {self && <div className="night-stats">
+            <div><b>{self.alive?'Winner':'#'+(ranking.indexOf(self)+1)}</b>Your result</div>
+            <div><b>{seconds(self.survived??snapshot.elapsed)}</b>Survived</div>
+            <div><b>{self.completed}</b>Tasks cleared</div>
+          </div>}
+          <details><summary>Match standings · {snapshot.players.length} players · {seconds(snapshot.elapsed)}</summary>
+            <ol>{ranking.map((player,i)=><li key={player.id}>
+              <strong>{player.alive?'♛':'#'+(i+1)}</strong>
+              <img alt="" src={companionPortrait(player.companion as CharmId)}/>
+              <span>{player.name}{player.id===userId?' (you)':''}</span>
+              <small>{player.completed} tasks · {seconds(player.survived??snapshot.elapsed)}</small>
+            </li>)}</ol>
+          </details>
         </div> : <div className={`night-objective flex items-center justify-between gap-2 rounded-xl p-3 ${phase === 'chase' || (snapshot.remaining ?? 9) <= 5 ? 'bg-rose-950 ring-1 ring-rose-500' : 'bg-white/10'}`}>
-          <div><strong>Round {snapshot.round + 1} · {phase === 'chase' ? 'Watcher sweep' : title}</strong>
+          <div><strong>Round {snapshot.round + 1} · {phase === 'chase' ? 'The hunt is on' : title}</strong>
             <p className="text-sm text-indigo-100">{eliminated ? `Eliminated · ${challenges[self.failed ?? '']?.[0] ?? self.failed ?? 'Spectating'}`
-              : phase === 'chase' ? self?.safe ? 'Protected this round.' : 'The Watcher is hunting. Keep moving.' : rule}</p>
+              : phase === 'chase' ? self?.safe ? 'Protected this round.' : snapshot.monster.strike && snapshot.monster.target===userId ? 'Caught by the Watcher!' : 'Task missed. The Watcher is hunting.' : rule}</p>
           </div>
-          <div className="text-right"><p className="text-xl font-black tabular-nums">{seconds(snapshot.remaining ?? 0)}</p>
+          <div className="text-right"><p className="text-xl font-black tabular-nums">{phase==='chase'?'00:00':seconds(snapshot.remaining ?? 0)}</p>
             <p className="text-xs text-indigo-200">{alive.length}/{snapshot.players.length} survivors</p>
           </div>
         </div>}
         {phase==='lobby' && snapshot.remaining!=null && snapshot.remaining<=3 &&
           <strong className="night-count" key={snapshot.remaining}>{snapshot.remaining||'Go!'}</strong>}
-        {eliminated && playing && <strong className="night-out" key={self?.id}>Eliminated · Spectating</strong>}
-        {phase !== 'finished' && <ShelterArenaScene snapshot={snapshot} subject={subject} angle={camera+(behind?Math.PI:0)} pitch={pitch} quality={quality} zoom={zoom}
+        {eliminated && playing && <strong className="night-out" key={self?.id}>#{ranking.indexOf(self!)+1} · {seconds(self?.survived??0)} survived · {spectating?"Spectating":"Caught"}</strong>}
+        {phase !== 'finished' && <ShelterArenaScene fx={fx} snapshot={snapshot} subject={subject} spectating={eliminated && spectating} angle={camera+(behind?Math.PI:0)} pitch={pitch} quality={quality} zoom={zoom}
           onRotate={(dx,dy)=>{rotate(dx*sensitivity);setPitch(v=>Math.max(-.35,Math.min(1.15,v+dy*sensitivity)))}} onZoom={adjustZoom} />}
+        {danger>0 && fx.particles && <div className="absolute inset-0 pointer-events-none" style={{boxShadow:'inset 0 0 90px #ff2244',opacity:danger*.52}}/>}
         {playing && watched && <aside className="night-map" aria-label="Arena map">
           <strong style={{left:50+watched.x*2+'%',top:50+watched.z*2+'%',transform:'rotate('+(-camera-(behind?Math.PI:0))+'rad)',color:'white',zIndex:2}}>▲</strong>
           {houses.map(h=><i key={h.name} style={{background:snapshot.challenge==="shelter"||snapshot.target===houses.indexOf(h)&&["key","symbol","upstairs","blue-door"].includes(snapshot.challenge)?"#178e83":undefined,left:50+h.x*2+'%',top:50+h.z*2+'%'}} />)}
@@ -407,8 +506,8 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
           </li>)}
         </ul>}
         {phase !== 'lobby' && phase !== 'finished' && (eliminated ?
-          <button type="button" onClick={() => setSpectator(index => index + 1)} disabled={alive.length < 2}
-            className="night-spectate flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"><Eye size={16} /> Spectate {alive.length ? alive[spectator % alive.length].name : ''} · Next camera</button>
+          <button type="button" onClick={() => setSpectator(alive[(watchedIndex+1)%alive.length]?.id)} disabled={alive.length < 2}
+            className="night-spectate flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"><Eye size={16} /> Spectate {alive.length ? alive[watchedIndex].name : ''} · Next camera</button>
           : <div className="night-controls">
             <div aria-label="Movement joystick" className="relative size-20 touch-none rounded-full border border-indigo-300/40 bg-black/25"
               onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); placeStick(event); }}
@@ -442,4 +541,15 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
         className="rounded-lg px-3 py-2 text-sm font-semibold text-indigo-200 hover:bg-white/10">{phase === 'finished' ? 'Return to Gaming' : 'Leave match'}</button>
     </div>}
   </dialog>;
+}
+
+function chime(ctx:AudioContext|null,hz:number,level:number,duration=.28,delay=0){
+  if(!ctx||!level)return;
+  const tone=ctx.createOscillator(),gain=ctx.createGain(),t=ctx.currentTime+delay;
+  tone.frequency.setValueAtTime(hz,t);
+  tone.frequency.exponentialRampToValueAtTime(hz*(hz<100?.45:1.01),t+duration);
+  gain.gain.setValueAtTime(.0001,t);
+  gain.gain.linearRampToValueAtTime(.13*level,t+.018);
+  gain.gain.exponentialRampToValueAtTime(.0001,t+duration);
+  tone.connect(gain).connect(ctx.destination);tone.start(t);tone.stop(t+duration);
 }

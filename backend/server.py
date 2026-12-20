@@ -3568,7 +3568,7 @@ async def shelter_run_socket(socket: WebSocket):
             raise ValueError("Invalid companion")
         if not ObjectId.is_valid(uid):
             raise ValueError("Invalid player")
-        account = await db.users.find_one({"_id": ObjectId(uid)}, {"displayName": 1, "arenaCompanions": 1})
+        account = await db.users.find_one({"_id": ObjectId(uid)}, {"displayName": 1, "arenaCompanions": 1, "username": 1, "photoUrl": 1})
         if not account:
             raise ValueError("Unknown player")
         if companion not in owned_companions(account):
@@ -3579,7 +3579,8 @@ async def shelter_run_socket(socket: WebSocket):
     except (ValueError, TypeError, KeyError, JWTError, TimeoutError):
         await socket.close(code=1008)
         return
-    await shelter_run.join(socket, uid, account.get("displayName") or "Player", companion, practice=join.get("mode") == "bots", difficulty=join.get("difficulty","normal"))
+    await shelter_run.join(socket, uid, account.get("displayName") or "Player", companion, practice=join.get("mode") == "bots", difficulty=join.get("difficulty","normal"),
+                           username=account.get("username"), photo=account.get("photoUrl"), reports=db.user_reports)
 
 
 @api_router.get("/health")
