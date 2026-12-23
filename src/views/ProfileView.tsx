@@ -1,3 +1,4 @@
+import AccountSafety from '../components/AccountSafety';
 import ProfileCollection from '../components/ProfileCollection';
 import { EMPTY_COLLECTION } from '../utils/mysteryShop';
 import { coinSource } from '../utils/coinHistory';
@@ -225,7 +226,8 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
           </div>
         </div>
 
-        {/* Bio text */}
+        <AccountSafety profile/>
+{/* Bio text */}
         <div className="px-6 pb-6 pt-2 border-t border-slate-200">
           {editing ? (
             <form onSubmit={handleSaveProfile} className="space-y-3">

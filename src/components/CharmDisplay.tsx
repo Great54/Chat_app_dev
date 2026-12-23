@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import {studioIds} from './companionDesigns';
+import { lazy, Suspense, useEffect, useId, useRef, useState } from 'react';
 import { Expand, X } from 'lucide-react';
 import { CHARMS, companionPortrait, INLAYS, type CharmId, type InlayId } from '../utils/mysteryShop';
 
@@ -59,6 +60,7 @@ export function CollectionPreviewDialog({ selection, inlayId, onClose }: {
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [model,setModel]=useState(false);
   const headingId = useId();
   const title = selection.kind === 'companion' ? CHARMS[selection.id].name : INLAYS[selection.id].name;
   const item = inlayId && INLAYS[inlayId];
@@ -74,6 +76,7 @@ export function CollectionPreviewDialog({ selection, inlayId, onClose }: {
       <div className="collection-preview__layout">
         <header className="flex items-center justify-between gap-3">
           <h2 id={headingId} className="text-xl font-black sm:text-3xl">{title}</h2>
+          {selection.kind==='companion' && studioIds.includes(selection.id) && <button type="button" className="rounded-xl bg-white/15 px-3 py-2" onClick={()=>setModel(!model)}>{model?'Artwork':'View 3D'}</button>}
           <button type="button" aria-label="Close enlarged view" onClick={onClose}
             className="grid size-11 shrink-0 place-items-center rounded-full bg-white/15 hover:bg-white/25">
             <X size={22} aria-hidden="true" />
@@ -81,7 +84,7 @@ export function CollectionPreviewDialog({ selection, inlayId, onClose }: {
         </header>
         <div className="companion-stage relative isolate grid min-h-0 place-items-center overflow-hidden rounded-2xl"
           data-companion={selection.kind === 'companion' ? selection.id : undefined}>
-          {selection.kind === 'companion'
+          {model && selection.kind==='companion' ? <Suspense fallback="Loading model…"><ModelViewer id={selection.id}/></Suspense> : selection.kind === 'companion'
             ? <AnimatedCharm charmId={selection.id} inlayId={inlayId} className="collection-preview__art translate-y-[5%]" />
             : <CollectibleItem id={selection.id} className="collection-preview__item drop-shadow-[0_8px_18px_#000a]" />}
         </div>
@@ -90,3 +93,5 @@ export function CollectionPreviewDialog({ selection, inlayId, onClose }: {
     </dialog>
   );
 }
+
+const ModelViewer=lazy(()=>import('./ModelViewer'));

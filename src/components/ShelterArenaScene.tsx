@@ -372,12 +372,13 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
   return { portals,street,path,grass,crowns,border,clouds,town, plaza, tunnel, homes, lamps, marker, key, monster, watcher, walls };
 }
 
-export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,flashes:true,particles:true}, spectating=false, preview, podium=false, angle, quality, pitch=.32, zoom=7.2, onRotate, onZoom }: {
+export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,flashes:true,particles:true}, spectating=false, preview, motion, podium=false, angle, quality, pitch=.32, zoom=7.2, onRotate, onZoom }: {
   fx?:{shake:boolean;flashes:boolean;particles:boolean};
   snapshot?: ArenaSnapshot;
   subject?: string;
   spectating?: boolean;
   preview?: CharmId | 'watcher';
+  motion?: 'Idle'|'Run'|'Victory';
   podium?: boolean;
   angle: number;
   zoom?: number;
@@ -387,8 +388,8 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
   quality: 'standard' | 'low' | 'high';
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ snapshot, subject, angle, zoom, pitch, spectating, fx });
-  latest.current = { snapshot, subject, angle, zoom, pitch, spectating, fx };
+  const latest = useRef({ snapshot, subject, angle, zoom, pitch, spectating, fx, motion });
+  latest.current = { snapshot, subject, angle, zoom, pitch, spectating, fx, motion };
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -423,6 +424,7 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
     const rim = new T.DirectionalLight('#ffcf98',1.1);
     rim.position.set(6,8,-9);
     scene.add(rim);
+    if(preview){const fill=new T.DirectionalLight(0xffeedb,1.6);fill.position.set(2,3,5);scene.add(fill)}
     const stage = preview ? null : createStage(scene, quality);
     // Two fixed-size draw buffers, independent of the number of runners.
     function pool(n:number,size:number,color:string) {
@@ -525,14 +527,15 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
       else rotation+=Math.atan2(Math.sin(facing-rotation),Math.cos(facing-rotation))*interpolation;
       elevation+=(latest.current.pitch-elevation)*interpolation;
       if (display) {
-        display.object.rotation.y = podium ? Math.sin(seconds*.88)*.48 : rotation;
+        display.object.rotation.y = podium ? Math.sin(seconds*.45)*.72 : rotation;
         celebration.rotation.y=seconds*.14;
         if(podium && quality!=='low' && latest.current.fx.particles){
           for(let i=0;i<80;i++)sparks.data.setXYZ(i,Math.sin(i*1.8)*2.2,3.7-(seconds*.86+i*.71)%4,Math.cos(i*1.57)*1.3);
           sparks.data.needsUpdate=true;sparks.geometry.setDrawRange(0,80);
         }
-        display.move(seconds,dt);
-        camera.position.set(0, 2.15, podium ? 5.45 : 5.6);
+        const mode=latest.current.motion;
+        display.move(seconds,dt,mode==='Run'?4:0,0,true,0,false,podium||mode==='Victory');
+        camera.position.set(0, 2.15, podium ? 5.45 : mode ? latest.current.zoom/Math.min(1,camera.aspect) : 5.6);
         camera.lookAt(0, .95, 0);
       }
       if (stage) {
@@ -746,10 +749,11 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
         stage.monster.visible = Boolean(state && !lobby && (state.monster.floor === -1) === underground);
         if (state) {
           const creature = stage.monster;
-          if(!chase) creature.position.set(state.monster.x,state.monster.floor===-1?-3:state.monster.floor?2.65:0,state.monster.z);
+          const height = state.monster.elevation ?? (state.monster.floor===-1?-3:state.monster.floor?2.65:0);
+          if(!chase) creature.position.set(state.monster.x,height,state.monster.z);
           creature.position.x += (state.monster.x - creature.position.x) * interpolation;
           creature.position.z += (state.monster.z - creature.position.z) * interpolation;
-          creature.position.y += ((state.monster.floor === -1 ? -3 : state.monster.floor ? 2.65 : 0) - creature.position.y) * interpolation;
+          creature.position.y += (height - creature.position.y) * interpolation;
           const dx = state.monster.x - creature.position.x, dz = state.monster.z - creature.position.z;
           if (Math.hypot(dx, dz) > .06) creature.rotation.y = Math.atan2(dx, dz);
           const victim=players.find(p=>p.id===state.monster.target);
@@ -770,7 +774,10 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
           });
           stage.marker.visible = state.challenge === 'plaza' || state.challenge === 'cross';
           stage.marker.position.z = state.challenge === 'cross' ? 7.5 : 0;
-          stage.marker.scale.set(state.challenge === 'cross' ? 5 : 1, 1, 1);
+          // Match the server's 3.6 m plaza radius while preserving the crossing marker.
+          const radiusScale = 3.6 / 3.4;
+          if (state.challenge === 'cross') stage.marker.scale.set(5, 1, 1);
+          else stage.marker.scale.set(radiusScale, 1, radiusScale);
           stage.key.visible = state.challenge === 'key' && !players.find(player => player.id === subjectId)?.key;
           stage.key.rotation.y = seconds;
         }
@@ -803,7 +810,7 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
       onRotate?.((drag.current.x-event.clientX)*.007,(event.clientY-drag.current.y)*.005);
       drag.current={x:event.clientX,y:event.clientY};
     }} aria-label={preview ? '3D companion preview' : '3D multiplayer arena'}
-    className={`relative w-full overflow-hidden rounded-2xl bg-[#15172c] ${preview ? podium ? 'night-stage' : 'h-44' : 'arena-world touch-none'}`}>
+    className={`relative w-full overflow-hidden rounded-2xl bg-[#15172c] ${preview ? podium ? 'night-stage' : motion ? 'h-full touch-none' : 'h-44' : 'arena-world touch-none'}`}>
     {unavailable && (preview && preview!=='watcher' ? <img src={companionPortrait(preview)} alt={CHARMS[preview].name} className="mx-auto h-full object-contain" />
       : <p role="alert" className="p-5 text-sm">This device could not start the 3D renderer. Try Low graphics or a WebGL-capable device.</p>)}
   </div>;

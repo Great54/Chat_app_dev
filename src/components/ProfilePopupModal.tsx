@@ -1,3 +1,4 @@
+import { serverRequest } from '../utils/accountApi';
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { X, Ban, Flag, MessageSquare, ContactRound } from 'lucide-react';
@@ -57,9 +58,15 @@ export default function ProfilePopupModal({ isOpen, onClose, targetUser, onOpenD
     setTimeout(() => setFeedback(null), 2000);
   };
 
-  const handleReport = () => {
-    setFeedback('Report submitted. Thank you for keeping GenC safe.');
-    setTimeout(() => setFeedback(null), 2500);
+  const handleReport = async () => {
+    const details = window.prompt('Describe the issue. Include the room and time if relevant. Do not attach sensitive images.');
+    if (!details?.trim()) return;
+    try {
+      await serverRequest('users/'+encodeURIComponent(targetUser.id)+'/report', {reason:'Profile or content',details:details.trim().slice(0,1000)});
+      setFeedback('Report submitted for review.');
+    } catch {
+      setFeedback('Report could not be sent. Email gencvibez.support@gmail.com with the username and issue.');
+    }
   };
 
   const handleBlock = () => {

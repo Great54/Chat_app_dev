@@ -1,9 +1,15 @@
+import { portraitRig, studies } from './portraitRig';
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CHARMS, type CharmId } from '../utils/mysteryShop';
 
 // Each solid segment is rigidly weighted to its joint. One draw call per body.
 export function arenaRig(id: string, name = '') {
+  if(studies.includes(id)){
+    const rig=portraitRig(id);
+    addName(rig.object,name,false);
+    return rig;
+  }
   const object = new T.Group();
   const monster = id === 'watcher';
   const moth=id==='mochi-moth';
@@ -246,16 +252,7 @@ export function arenaRig(id: string, name = '') {
     }
   }
   if (monster) mesh.scale.set(1.25,1.37,1.25);
-  if (name) {
-    const canvas = document.createElement('canvas');
-    canvas.width=256; canvas.height=48;
-    const ctx=canvas.getContext('2d')!;
-    ctx.font='bold 26px sans-serif'; ctx.textAlign='center'; ctx.lineWidth=6;
-    ctx.strokeText(name,128,33,246); ctx.fillStyle='white'; ctx.fillText(name,128,33,246);
-    const label = new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(canvas)}));
-    label.position.y=beast ? 1.94 : 2.48; label.scale.set(1.32,.248,1);
-    object.add(label);
-  }
+  addName(object,name,beast);
   let stride=0, blend=0, air=0, collapse=0, landing=0, previousJump=0, lean=0;
   function move(time:number,dt:number,speed=0,jump=0,alive=true,look=0,stairs=false) {
     const ease=1-Math.exp(-14*dt);
@@ -289,4 +286,17 @@ export function arenaRig(id: string, name = '') {
     }
   }
   return {object,move};
+}
+
+function addName(object:T.Group,name:string,beast:boolean){
+  if (name) {
+    const canvas = document.createElement('canvas');
+    canvas.width=256; canvas.height=48;
+    const ctx=canvas.getContext('2d')!;
+    ctx.font='bold 26px sans-serif'; ctx.textAlign='center'; ctx.lineWidth=6;
+    ctx.strokeText(name,128,33,246); ctx.fillStyle='white'; ctx.fillText(name,128,33,246);
+    const label = new T.Sprite(new T.SpriteMaterial({map:new T.CanvasTexture(canvas)}));
+    label.position.y=beast ? 1.94 : 2.48; label.scale.set(1.32,.248,1);
+    object.add(label);
+  }
 }

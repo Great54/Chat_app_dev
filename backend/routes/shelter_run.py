@@ -25,7 +25,8 @@ STRIKE_TIME = .65
 RECONNECT_TIME = 25
 CHECKPOINT_SECONDS = 2
 logger = logging.getLogger(__name__)
-WALLS = [
+TREES = [(x, z, .35, .35) for x in (-20, 20) for z in (-17, -12, 6, 16, 20)]
+WALLS = TREES + [
     (x + dx, z + dz, w, d)
     for x, z in HOUSES
     for dx, dz, w, d in [
@@ -188,6 +189,7 @@ class Match:
     waypoint: tuple[float, float] = (0, -18)
     next_route: float = 0
     monster_floor: int = 0
+    stair_house: int = 0
     quarry: str | None = None
     strike: float = 0
     recovery: float = 0
@@ -258,7 +260,7 @@ class Match:
             offset = saved[field_name]
             if offset is not None and (field_name == "deadline" or offset):
                 saved[field_name] = now + offset
-        if saved["phase"] in ("round", "chase"):
+        if saved["phase"] == "round":
             saved["deadline"] += RECONNECT_TIME
         saved["monster"] = Position(**saved["monster"])
         saved["players"] = {uid: Runner(**values) for uid, values in saved["players"].items()}
@@ -270,6 +272,13 @@ class Match:
             player.still_since = now
         return cls(**saved)
 
+    def watcher_height(self):
+        if self.stair_house:
+            return surface(self.monster.x, self.monster.z, self.monster_floor)[1]
+        if self.monster_floor == -1:
+            return -3
+        return 2.65 if self.monster_floor else .1
+
     def snapshot(self, now):
         return {
             "id": self.id, "weather": self.weather, "phase": self.phase, "round": self.round,
@@ -278,7 +287,7 @@ class Match:
             "elapsed": int((self.finished or now) - self.started) if self.started else 0,
             "doors": self.doors,
             "monster": {"x": round(self.monster.x, 2), "z": round(self.monster.z, 2), "floor": self.monster_floor,
-                        "target": self.quarry, "strike": round(self.strike, 2)},
+                        "elevation": round(self.watcher_height(), 3), "target": self.quarry, "strike": round(self.strike, 2)},
             "players": [
                 {"id": uid, "name": p.name, "companion": p.companion, "x": round(p.x, 2), "z": round(p.z, 2),
                  "ready": p.ready, "connected": p.connected, "alive": p.alive, "stamina": int(p.stamina),
@@ -590,7 +599,9 @@ class Match:
             walkable(pos.x + (target.x-pos.x)*i/samples, pos.z + (target.z-pos.z)*i/samples, self.doors)
             for i in range(1, samples+1)))
         self.search = dest if clear else None
-        if clear and distance <= 1.18:
+        # The floor flag alone cannot distinguish a runner halfway up the ramp.
+        height_gap = abs(self.watcher_height() - surface(target.x, target.z, target.floor)[1])
+        if clear and distance <= 1.18 and height_gap <= .86:
             self.strike += TICK
             if self.strike >= STRIKE_TIME:
                 self.eliminate(target, now, self.challenge)
@@ -599,25 +610,44 @@ class Match:
                 self.recovery = .85
             return
         self.strike = 0
-        if not same_floor:
+        # Finish crossing the ramp even if the quarry changes floors mid-climb.
+        if self.stair_house:
+            hx, hz = HOUSES[self.stair_house - 1]
+            end = hz + (2.6 if self.monster_floor else -.9)
+            pos.x = hx - 2.3
+            pos.z += max(-.32, min(.32, end - pos.z))
+            if abs(end - pos.z) < .001:
+                self.monster_floor = 0 if self.monster_floor else self.stair_house
+                self.stair_house = 0
+            return
+        if not same_floor or height_gap > .86:
             level = self.monster_floor or target.floor
+            if not level:
+                level = min(range(1, len(HOUSES)+1), key=lambda i: math.dist(dest, HOUSES[i-1]))
             if level == -1:
                 dest = min(HATCHES, key=lambda point: math.dist(here, point))
             else:
                 x, z = HOUSES[level-1]
-                dest = (x-2, z-1)
+                dest = (x-2.3, z + (-.9 if self.monster_floor else 2.6))
             if math.dist(here, dest) < .45:
-                self.monster_floor = 0 if self.monster_floor else target.floor
+                if level == -1:
+                    self.monster_floor = 0 if self.monster_floor else target.floor
+                else:
+                    self.stair_house = level
+                    pos.x, pos.z = dest
                 self.next_route = 0
                 return
 
-        if self.monster_floor or clear:
+        if self.monster_floor or (clear and height_gap <= .86):
             self.waypoint = dest
             self.next_route = 0
         elif not self.next_route or math.dist(here, self.waypoint) < .01:
             anchor = navigation_anchor(here, self.doors)
             goal = navigation_anchor(dest, self.doors)
-            self.waypoint = anchor if math.dist(anchor, here) > .01 else next_waypoint(anchor, goal, self.doors)
+            if anchor == goal:
+                self.waypoint = dest
+            else:
+                self.waypoint = anchor if math.dist(anchor, here) > .01 else next_waypoint(anchor, goal, self.doors)
             self.next_route = now
         dx, dz = self.waypoint[0]-pos.x, self.waypoint[1]-pos.z
         length = math.hypot(dx, dz)

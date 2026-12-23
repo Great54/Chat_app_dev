@@ -1,3 +1,4 @@
+import AccountSafety from '../components/AccountSafety';
 import { accountRequest, accountServerConfigured } from '../utils/accountApi';
 import React, { useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
@@ -320,7 +321,7 @@ export default function AuthView() {
                   </div>
                 </div>
 
-                {/* Prominent Coral & Orange CTA Button */}
+                <label className="block text-xs text-slate-700"><input type="checkbox" required/> I agree to the Terms, including the community rules, and have read the Privacy policy below.</label>
                 <button
                   type="submit"
                   disabled={loading}
@@ -425,7 +426,8 @@ export default function AuthView() {
               </form>
             )}
 
-            {/* Small Security Message Footer */}
+            <AccountSafety/>
+{/* Small Security Message Footer */}
             <div className="mt-5 pt-3.5 border-t border-[#EADBCE] flex items-center justify-center gap-1.5 text-[11px] text-slate-500 font-medium">
               <ShieldCheck className="w-3.5 h-3.5 text-teal-600 shrink-0" />
               <span>Secure authentication · Privacy protected</span>

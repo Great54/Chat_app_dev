@@ -34,30 +34,26 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
   const [peekingRoomId, setPeekingRoomId] = useState<string | null>(null);
 
   // Dynamic vibe metadata for rooms
-  const ROOM_DAY_METADATA: Record<string, { scene: string; sceneIcon: any; vibeTag: string; chatRate: string }> = {
+  const ROOM_DAY_METADATA: Record<string, { scene: string; sceneIcon: any; vibeTag: string }> = {
     'room-world': {
       scene: 'Paris Monument Park',
       sceneIcon: MapPin,
       vibeTag: 'High Energy',
-      chatRate: '18 msgs/min',
     },
     'room-games': {
       scene: 'Sunlit City Park & Pond',
       sceneIcon: Trees,
       vibeTag: 'Gaming Arenas',
-      chatRate: '24 msgs/min',
     },
     'room-bts': {
       scene: 'Floral Heart Garden',
       sceneIcon: Heart,
       vibeTag: 'Chill & Warm',
-      chatRate: '12 msgs/min',
     },
     'room-hp': {
       scene: 'Castle Monument Lawn',
       sceneIcon: MapPin,
       vibeTag: 'Community Hangout',
-      chatRate: '9 msgs/min',
     },
   };
 
@@ -117,7 +113,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
         <div className="relative z-10 max-w-xl space-y-3">
           <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-white/90 text-purple-700 text-xs font-black uppercase tracking-wider shadow-xs">
             <Sun className="w-3.5 h-3.5 text-amber-500 animate-spin-slow" />
-            <span>Social Arenas • Live Now</span>
+            <span>Social Arenas</span>
           </div>
 
           <h2 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
@@ -132,12 +128,12 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
           <div className="py-1 flex flex-wrap items-center gap-2 text-xs text-slate-600 font-semibold">
             <span className="flex items-center gap-1 text-emerald-700 bg-emerald-100/80 px-2.5 py-0.5 rounded-full shadow-xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              186 Active Online
+              Real-time chat
             </span>
             <span className="hidden sm:inline text-slate-300">•</span>
             <span className="flex items-center gap-1 text-purple-700 bg-purple-100/80 px-2.5 py-0.5 rounded-full shadow-xs">
               <Radio className="w-3 h-3 text-purple-600" />
-              4 Live Arenas
+              {rooms.length} rooms
             </span>
           </div>
 
@@ -236,7 +232,6 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
             scene: 'Park',
             sceneIcon: Trees,
             vibeTag: 'Active Vibe',
-            chatRate: '15 msgs/min',
           };
           const SceneIcon = meta.sceneIcon;
           const roomMembers = INITIAL_MEMBERS[room.id] || INITIAL_MEMBERS['room-world'] || [];
@@ -304,7 +299,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                   <div className="flex items-center gap-2">
                     <span className="inline-flex items-center gap-1 font-bold text-slate-700">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                      {room.currentUserCount}/{room.maxCapacity} live
+                      Up to {room.maxCapacity} members
                     </span>
                     <span className="hidden lg:block text-slate-300">•</span>
                     <span className="hidden lg:block text-[11px] font-bold text-purple-700 bg-purple-100/80 px-2 py-0.5 rounded-full">
@@ -314,7 +309,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
 
                   <div className="hidden sm:flex items-center gap-1 text-[11px] text-slate-500 font-medium">
                     <MessageCircle className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{meta.chatRate}</span>
+                    <span>Room chat</span>
                   </div>
                 </div>
 

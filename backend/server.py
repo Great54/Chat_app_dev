@@ -943,6 +943,23 @@ async def reset_password(request: ResetPasswordRequest):
     raise HTTPException(status_code=400, detail="Invalid or expired reset code. Request a new code if needed.")
 
 
+class DeletionRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=256)
+
+
+@api_router.post("/auth/deletion-request", status_code=202)
+async def request_deletion(payload: DeletionRequest, current_user: dict = Depends(get_current_user)):
+    # Use the authenticated ID because multiple accounts can share an email.
+    if not await asyncio.to_thread(verify_password, payload.password, current_user["password"]):
+        raise HTTPException(status_code=403, detail="Check your current password.")
+    await db.account_deletion_requests.update_one(
+        {"_id": str(current_user["_id"])},
+        {"$setOnInsert": {"requestedAt": datetime.utcnow(), "status": "pending"}},
+        upsert=True,
+    )
+    return {"status": "received"}
+
+
 @api_router.get("/auth/me", response_model=UserProfile)
 async def get_me(current_user: dict = Depends(get_current_user)):
     return _build_user_profile(current_user)
@@ -964,12 +981,15 @@ async def update_profile(update_data: UpdateProfile, current_user: dict = Depend
     updated_user = await db.users.find_one({"_id": user_id})
     return _build_user_profile(updated_user)
 
-@api_router.get("/users/{user_id}", response_model=UserProfile)
-async def get_user(user_id: str):
-    user = await db.users.find_one({"_id": ObjectId(user_id)})
+@api_router.get("/users/{user_id}")
+async def get_user(user_id: str, current_user: dict = Depends(get_current_user)):
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=404, detail="User not found")
+    public_fields = ("username", "displayName", "photoUrl", "bannerUrl", "bio", "onlineStatus")
+    user = await db.users.find_one({"_id": ObjectId(user_id)}, {key: 1 for key in public_fields})
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    return _build_user_profile(user)
+    return {"id": str(user["_id"]), **{key: user.get(key) for key in public_fields}}
 
 @api_router.get("/users/{user_id}/profile-card")
 async def get_profile_card(user_id: str, current_user: dict = Depends(get_current_user)):
@@ -1055,7 +1075,7 @@ async def get_profile_card(user_id: str, current_user: dict = Depends(get_curren
         "onlineStatus": user.get("onlineStatus", False),
         "lastSeen": user.get("lastSeen"),
         "createdAt": user.get("createdAt"),
-        "coins": user.get("coins", 0),
+        **({"coins": user.get("coins", 0)} if is_self else {}),
         "level": user.get("level", 0),
         "badges": badges,
         "friendCount": friend_count,
@@ -1185,6 +1205,8 @@ async def report_user(user_id: str, payload: ReportPayload, current_user: dict =
     me_id = str(current_user["_id"])
     if me_id == user_id:
         raise HTTPException(status_code=400, detail="You cannot report yourself")
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=404, detail="User not found")
     target = await db.users.find_one({"_id": ObjectId(user_id)})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
@@ -3589,7 +3611,7 @@ async def service_health():
         await asyncio.wait_for(db.command("ping"), timeout=3)
     except Exception as error:
         raise HTTPException(status_code=503, detail="Database unavailable") from error
-    return {"status": "ok"}
+    return {"status": "ok", "revision": os.getenv("RENDER_GIT_COMMIT", "")[:12]}
 
 
 app.include_router(api_router)
