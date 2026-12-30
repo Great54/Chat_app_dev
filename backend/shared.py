@@ -51,9 +51,45 @@ DEFAULT_AVATAR_FILES = [
     "default-3-alien.png",
 ]
 
-# Email (Resend) — used for password-reset OTPs.
+import httpx
+from email.message import EmailMessage
+from base64 import urlsafe_b64encode
+
+
+def gmail_credentials():
+    return {key: os.getenv("GMAIL_" + key.upper(), "").strip()
+            for key in ("client_id", "client_secret", "refresh_token")}
+
+
+def recovery_settings():
+    gmail = gmail_credentials()
+    if any(gmail.values()):
+        return all(gmail.values()), "gencvibez.support@gmail.com"
+    return bool(os.getenv("RESEND_API_KEY", "").strip()), os.getenv("SENDER_EMAIL", "").strip()
+
+
+async def send_gmail(recipient, subject, html, credentials):
+    message = EmailMessage()
+    message["From"] = f"GenC Vibez <{SENDER_EMAIL}>"
+    message["To"] = recipient
+    message["Subject"] = subject
+    message.set_content(html, subtype="html")
+    async with httpx.AsyncClient(timeout=10) as client:
+        token = await client.post("https://oauth2.googleapis.com/token",
+                                  data={**credentials, "grant_type": "refresh_token"})
+        token.raise_for_status()
+        response = await client.post(
+            f"https://gmail.googleapis.com/gmail/v1/users/{SENDER_EMAIL}/messages/send",
+            headers={"Authorization": "Bearer " + token.json()["access_token"]},
+            json={"raw": urlsafe_b64encode(message.as_bytes()).decode("ascii")},
+        )
+        response.raise_for_status()
+        return bool(response.json().get("id"))
+
+
+
 RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "").strip()
-SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "").strip()
+MAIL_CONFIGURED, SENDER_EMAIL = recovery_settings()
 if RESEND_API_KEY:
     resend.api_key = RESEND_API_KEY
 
@@ -64,8 +100,8 @@ def pick_random_default_avatar() -> str:
 
 
 async def send_reset_otp_email(recipient_email: str, otp: str) -> bool:
-    """Send the six-digit recovery code via Resend."""
-    if not RESEND_API_KEY or not SENDER_EMAIL:
+    """Send the six-digit recovery code through the configured mail provider."""
+    if not MAIL_CONFIGURED or not SENDER_EMAIL:
         logger.warning("Password recovery email delivery is unconfigured.")
         return False
 
@@ -99,6 +135,9 @@ async def send_reset_otp_email(recipient_email: str, otp: str) -> bool:
         "html": html,
     }
     try:
+        credentials = gmail_credentials()
+        if any(credentials.values()):
+            return await send_gmail(recipient_email, params["subject"], html, credentials)
         # resend SDK is sync — run in a thread so we don't block the event loop
         await asyncio.to_thread(resend.Emails.send, params)
         return True

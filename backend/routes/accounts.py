@@ -5,7 +5,7 @@ from shared import (
     Field,
     ForgotPasswordRequest,
     HTTPException,
-    RESEND_API_KEY,
+    MAIL_CONFIGURED,
     SENDER_EMAIL,
     ResetPasswordRequest,
     SECRET_KEY,
@@ -136,7 +136,7 @@ def password_reset_digest(account_id: str, code: str) -> str:
 
 @api_router.post("/auth/forgot-password")
 async def forgot_password(request: ForgotPasswordRequest):
-    if not RESEND_API_KEY or not SENDER_EMAIL or not SECRET_KEY.strip() or SECRET_KEY == "your-secret-key-change-in-production":
+    if not MAIL_CONFIGURED or not SENDER_EMAIL or not SECRET_KEY.strip() or SECRET_KEY == "your-secret-key-change-in-production":
         raise HTTPException(status_code=503, detail="Password recovery email is currently unavailable.")
 
     reply = {"message": "If the account exists, a reset code has been sent."}

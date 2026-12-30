@@ -19,7 +19,7 @@ async def scenario():
     sys.path.insert(0, os.getcwd())
     motor.motor_asyncio.AsyncIOMotorClient = mongomock_motor.AsyncMongoMockClient
     os.environ["MONGO_URL"] = "mongodb://localhost"
-    os.environ.update(SECRET_KEY="offline-test-only-" + "a"*32, RESEND_API_KEY="test", SENDER_EMAIL="test@example.org")
+    os.environ.update(GMAIL_CLIENT_ID="", GMAIL_CLIENT_SECRET="", GMAIL_REFRESH_TOKEN="", SECRET_KEY="offline-test-only-" + "a"*32, RESEND_API_KEY="test", SENDER_EMAIL="test@example.org")
     import server
 
     app = server.app
@@ -54,6 +54,24 @@ async def scenario():
         c, _ = await register("charlie")
         second = (await request("auth/login", body=dict(identifier="bob", password="test-password")))["access_token"]
         from unittest.mock import AsyncMock, patch
+        import shared
+        from base64 import urlsafe_b64decode
+        with patch.dict(os.environ, GMAIL_CLIENT_ID="id", GMAIL_CLIENT_SECRET="secret", RESEND_API_KEY=""):
+            assert (await request("health"))["status"] == "degraded"
+            os.environ["GMAIL_REFRESH_TOKEN"] = "refresh"
+            assert (await request("health"))["status"] == "ok"
+            configured, sender = shared.recovery_settings()
+            assert configured and sender == "gencvibez.support@gmail.com"
+            def reply(status, body):
+                return httpx.Response(status, json=body, request=httpx.Request("POST", "https://test"))
+            with patch.object(shared, "SENDER_EMAIL", sender), patch.object(httpx.AsyncClient, "post", side_effect=[
+                reply(200, {"access_token": "access"}), reply(200, {"id": "sent"}), reply(401, {})
+            ]) as post:
+                assert await shared.send_reset_otp_email("user@example.org", "123456")
+                raw = urlsafe_b64decode(post.call_args.kwargs["json"]["raw"])
+                assert b"To: user@example.org" in raw and sender.encode() in raw
+                assert not await shared.send_reset_otp_email("user@example.org", "123456")
+
         from shared import notification_connections, db, manager
         await db.rooms.delete_one({"roomName": "Indonesia"})
         await db.rooms.update_one({"roomName": "India"}, {"$set": {"roomDescription": "Host bio"}})
