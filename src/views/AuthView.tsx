@@ -62,7 +62,14 @@ export default function AuthView() {
     if (!result.success) setErrorMsg(result.error || 'Please check your details and try again.');
   }
 
-  async function handleForgotPassword(event: React.FormEvent) {
+  const [resendSeconds, setResendSeconds] = useState(0);
+  React.useEffect(() => {
+    if (!resendSeconds) return;
+    const timer = window.setTimeout(() => setResendSeconds(value => Math.max(0,value-1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendSeconds]);
+
+  async function handleForgotPassword(event: React.SyntheticEvent, resend = false) {
     event.preventDefault();
     setErrorMsg(null);
     setSuccessMsg(null);
@@ -72,10 +79,12 @@ export default function AuthView() {
     try {
       if (!accountServerConfigured) throw new Error('Email recovery requires the account server. This build is in local preview mode.');
       if (!email && !username) throw new Error('Enter your username or email.');
-      if (!codeSent) {
+      if (!codeSent || resend) {
         await accountRequest('forgot-password', { email, username });
+        setResetCode('');
+        setResendSeconds(60);
         setCodeSent(true);
-        setSuccessMsg('If your account exists, check your email for a six-digit code.');
+        setSuccessMsg('If the details match, check your inbox and spam folder. The code expires in 15 minutes.');
       } else {
         await accountRequest('reset-password', { email, username, token: resetCode.trim(), new_password: newPasswordInput });
         setUserIdOrEmail(username ?? email ?? '');
@@ -206,7 +215,7 @@ export default function AuthView() {
                       }}
                       className="text-xs font-bold text-teal-700 hover:text-teal-900 transition-colors"
                     >
-                      Forgot?
+                      Forgot password?
                     </button>
                   </div>
                   <div className="relative">
@@ -338,7 +347,7 @@ export default function AuthView() {
 
             {/* TAB 3: FORGOT PASSWORD */}
             {mode === 'forgot' && (
-              <form onSubmit={handleForgotPassword} className="space-y-3.5">
+              <form onSubmit={event => handleForgotPassword(event)} className="space-y-3.5">
                 <div className="flex items-center gap-2.5 mb-1">
                   <div className="p-2 rounded-xl bg-teal-50 text-teal-700 border border-teal-200">
                     <KeyRound className="w-4 h-4 text-teal-600" />
@@ -402,6 +411,16 @@ export default function AuthView() {
                   </div>
                 </div>
 
+                <div className="flex items-center justify-between gap-2 text-xs font-bold text-teal-800">
+                  <button type="button" disabled={loading} className="min-h-11" onClick={()=>{
+                    setCodeSent(false); setResetCode(''); setNewPasswordInput('');
+                    setErrorMsg(null); setSuccessMsg(null);
+                  }}>Change account</button>
+                  <button type="button" disabled={loading || resendSeconds>0}
+                    className="min-h-11 disabled:text-slate-500" onClick={event=>handleForgotPassword(event,true)}>
+                    {resendSeconds ? 'Resend in '+resendSeconds+'s' : 'Resend code'}
+                  </button>
+                </div>
                 </>}
                 <div className="flex items-center gap-2.5 pt-1">
                   <button

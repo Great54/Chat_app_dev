@@ -56,7 +56,12 @@ API reference at `/docs`.
 2. Set `MONGO_URL` to the MongoDB Atlas connection string and add every CIDR
    shown in the Render service’s **Connect → Outbound** tab to the Atlas
    project’s IP Access List.
-3. Set `RESEND_API_KEY` and `SENDER_EMAIL` in the API service's environment.
+3. For Gmail, enable the Gmail API and authorize a desktop OAuth client
+   as gencvibez.support@gmail.com with only the gmail.send scope. Set
+   `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` and `GMAIL_REFRESH_TOKEN` on Render.
+   Any of these selects Gmail. Set all three and restart the service.
+   Health checks configuration only. Verify delivery with a test account.
+   Alternatively, leave all three unset and set `RESEND_API_KEY` and `SENDER_EMAIL` in the API service's environment.
    Use a sender on a domain verified by Resend. Keep the existing private
    `SECRET_KEY` stable. Never put these settings in the Vite build.
 4. Deploy and open `<service-origin>/api/health`. A ready backend returns
@@ -172,3 +177,20 @@ do not synchronize card or dice turns between devices.
 Recovery accepts either username or email and always sends to the stored
 account address. Include the username for a shared mailbox. Local preview
 has no email service. Test delivery with a dedicated account after deployment.
+
+### Authorize Gmail locally
+
+Download the Desktop OAuth client JSON outside the repository. In a local
+terminal from the project root, run the following commands and choose
+gencvibez.support@gmail.com in Google. Use a production OAuth consent
+configuration for persistent delivery. External testing tokens can expire
+after seven days.
+
+```sh
+python3 -m venv ~/.genc-mail-setup
+~/.genc-mail-setup/bin/python -m pip install google-auth-oauthlib
+~/.genc-mail-setup/bin/python scripts/authorize_gmail.py /path/to/client.json
+```
+
+Use Render's Add from .env with the contents of ~/.gencvibez-mail.env.
+Save and deploy. Protect both files as secrets and remove local copies after setup.

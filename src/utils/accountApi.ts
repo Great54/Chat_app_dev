@@ -22,7 +22,7 @@ export async function serverRequest<T>(path: string, body?: object, token = acco
     headers,
     body: body && JSON.stringify(body),
     // Allow a sleeping service to start. Never automatically repeat account creation.
-    signal: AbortSignal.timeout(path === 'auth/register' || path === 'auth/login' ? 90000 : 15000),
+    signal: AbortSignal.timeout(['auth/register', 'auth/login', 'auth/forgot-password', 'auth/reset-password'].includes(path) ? 90000 : 15000),
   });
   const result = await response.json();
   if (!response.ok) {

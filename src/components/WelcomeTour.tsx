@@ -5,7 +5,7 @@ import './welcomeTour.css'
 
 type Step = [TabType,string,string,string]
 const steps: Step[] = [
-  ['rooms','','Your 2-minute tour','Hi, I’m Ember! I’ll show you around GenC Vibez. Tap each highlighted control or use Next to follow along. You won’t spend coins or join a room during the tour.'],
+  ['rooms','','Your 2-minute tour','Hi, I’m Princess! Tap the glowing controls or Next to explore GenC Vibez with me. No coins spent, no rooms joined.'],
   ['rooms','[data-destination="rooms"]','Start in Rooms','Come here to meet people. Quick Join picks a room for you, or you can browse by interest.'],
   ['rooms','[data-guide="countries"]','Find a country room','Choose Countries for India, Indonesia, the Philippines or Pakistan. Use the search bar to find a room by name or tag.'],
   ['rooms','[title="Bookmark Room"]','Save a favorite','Tap the star on a room card. Find your saved rooms under Liked. Tap the star again to remove one.'],
@@ -98,12 +98,18 @@ export default function WelcomeTour({onNavigate,onClose}:{onNavigate:(tab:TabTyp
   return <dialog ref={dialog} className="welcome-guide" aria-labelledby="guide-heading" onCancel={dismiss}>
     <button type="button" ref={focus} className="guide-focus" aria-label={'Continue tour · '+title} onClick={()=>advance(index+1)}/>
     <div className="guide-card" ref={card} tabIndex={-1}>
-      <div className="guide-meta"><img src="/shop/dragon-portrait.png" alt="Ember the dragon"/>
-        <div><strong>Ember</strong><small>{index?tab:'Welcome'} · {index+1} of {steps.length}</small></div>
+      <div className="guide-meta">
+        <div><small>{index?tab:'Welcome'} · {index+1} of {steps.length}</small></div>
         <button onClick={dismiss}>Skip tour</button>
       </div>
       <div className="guide-track"><div style={{width:(index+1)/steps.length*100+'%'}}/></div>
-      <div aria-live="polite"><h2 id="guide-heading">{title}</h2><p>{copy}</p></div>
+      <div className="guide-scene">
+        <div className="guide-speech" aria-live="polite"><h2 id="guide-heading">{title}</h2><p>{copy}</p></div>
+        <div className="guide-princess">
+          <img src="/shop/princess-portrait.png" alt="Princess, your tour guide"/>
+          <strong>Princess</strong>
+        </div>
+      </div>
       <div className="guide-actions">
         {index>0&&<button onClick={()=>advance(index-1)}><ArrowLeft size={17}/>Back</button>}
         <button onClick={()=>advance(index+1)}>{!index?'Start tour':last?'Finish tour':'Next'} <ArrowRight size={17}/></button>
