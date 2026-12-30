@@ -10,7 +10,7 @@ from bson import ObjectId
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel
 
-from server import api_router, db, get_current_user
+from shared import api_router, db, get_current_user
 
 BOXES = {box["id"]: box for box in json.loads(
     (Path(__file__).resolve().parents[1] / "shop-catalog.json").read_text()
@@ -34,19 +34,11 @@ def spin_day():
 
 @api_router.post("/shop/daily-spin")
 async def daily_spin(account: dict = Depends(get_current_user)):
-    from pymongo import ReturnDocument
-
+    from routes.game_records import solo_result
     day = spin_day()
     amount = secrets.choice((10, 15, 25, 40, 60, 100, 150, 250))
-    updated = await db.users.find_one_and_update(
-        {"_id": ObjectId(account["_id"]), "arenaSpinDay": {"$ne": day}},
-        {"$set": {"arenaSpinDay": day}, "$inc": {"coins": amount}},
-        return_document=ReturnDocument.AFTER,
-        projection={"coins": 1},
-    )
-    if not updated:
-        raise HTTPException(409, "Come back tomorrow for more spins.")
-    return {"coins": updated["coins"], "prize": amount, "day": day}
+    coins = await solo_result(str(account["_id"]), "Daily spin", amount, entry=0, day=day)
+    return {"coins": coins, "prize": amount, "day": day}
 
 
 @api_router.get("/shop/arena-inventory")
@@ -105,6 +97,7 @@ async def buy_chest(box_id: str, request: OpenChest, account: dict = Depends(get
         updated = await db.users.update_one(match, {"$set": {
             "arenaChestVersion": (version or 0) + 1,
             "arenaCompanions": charms,
+            "activeCopies": [c for c in record.get("activeCopies", []) + copies if c["expiresAt"] > int(time.time() * 1000)],
             "arenaChestReceipts": [*previous[-39:], receipt],
             "coins": balance,
         }})

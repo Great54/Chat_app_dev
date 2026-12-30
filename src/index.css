@@ -1247,3 +1247,36 @@
 .arena-chat .overflow-x-auto{flex-shrink:0;touch-action:pan-x;scrollbar-width:thin}
 @media(max-height:580px){.nightfall-screen .arena-chat{top:4.6rem;left:6px}.arena-chat.open{max-height:calc(100dvh - 11rem);width:230px;gap:2px;padding:4px}.arena-chat button{padding:4px 7px}}
 @media(max-width:440px){.arena-chat.open{width:calc(100vw - 130px)}}
+
+/* Nightfall thumb zones leave the centre of the scene free for camera drags. */
+.in-round .night-controls {flex-wrap:nowrap;align-items:end;padding:0 0 1.6rem;background:none;user-select:none}
+.night-controls .night-pad {
+  width:clamp(116px,min(38vw,29dvh),165px);aspect-ratio:1;position:relative;flex:none;
+  border:2px solid #b8def894;background:radial-gradient(circle,#15354ddd,#071328cf);
+  box-shadow:0 5px 24px #0005,inset 0 0 18px #89cdf32b;cursor:grab;touch-action:none;
+}
+.night-pad>* {position:absolute;translate:-50% -50%;pointer-events:none}
+.night-pad i {width:27%;aspect-ratio:1;border-radius:50%;background:radial-gradient(circle at 40% 20%,white,#94d5e4 55%,#3b839b);box-shadow:0 2px 9px #0008}
+.night-actions {display:grid;grid-template-columns:repeat(2,clamp(57px,17vw,82px));gap:6px}
+.night-actions button {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;font-weight:750;box-shadow:0 2px 12px #0005}
+.night-controls .night-actions button {min-height:clamp(50px,8dvh,70px);border-radius:20px}
+.night-actions button:last-child {background:#ffdc83;color:#292132}
+.night-controls button[aria-pressed=true] {background:#66f2d4;color:#062c34}
+.night-controls button:active {transform:scale(.94)}
+.night-camera {position:absolute;right:0;bottom:calc(1.6rem + 2 * clamp(50px,8dvh,70px) + 14px);display:flex;gap:4px}
+.night-camera button {display:grid;place-items:center}
+.night-vitals {position:absolute;bottom:0;left:0;display:flex;justify-content:space-between;align-items:center;gap:8px;text-shadow:0 1px 4px black}
+.night-vitals progress {width:72px}
+.night-vitals p {margin:0}
+.night-map {width:clamp(90px,17vw,140px);background:radial-gradient(#324e43,#0e232a);border:2px solid #d4ecf8aa;box-shadow:0 4px 16px #0006;overflow:hidden;border-radius:22%}
+.night-map>svg {inset:0;width:100%;height:100%;translate:none}
+.night-guide {position:absolute;top:calc(max(1rem,env(safe-area-inset-top)) + 11rem);left:50%;translate:-50% 0;display:flex;align-items:center;gap:6px;padding:8px 12px;border-radius:24px;color:#ffdf86;background:#09182fe6;border:1px solid #ffdf8670;font-size:13px;font-weight:800;white-space:nowrap;box-shadow:0 3px 16px #0005}
+@media(max-width:760px){.night-vitals p {display:none}.night-map{right:8px;width:80px}.night-guide{font-size:12px;padding:7px 9px}}
+@media(max-height:580px){
+  .night-map{top:4.6rem;width:68px}
+  .night-guide{top:5.2rem}
+  .night-camera{bottom:1.6rem;right:145px;flex-direction:column}
+  .night-actions{grid-template-columns:repeat(2,64px)}
+  .night-controls .night-pad{width:110px}
+  .night-vitals p{display:none}
+}

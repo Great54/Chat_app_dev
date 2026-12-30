@@ -1,3 +1,4 @@
+import { accountServerConfigured } from './accountApi';
 import type { User } from '../types';
 import { applyCharmGifts, loadCharmGifts } from './charmItemGifts';
 import { migrateCollection } from './mysteryShop';
@@ -15,6 +16,10 @@ const PROFILE_PREFIX = 'genc_profile:';
 
 export function readLocalUser(saved: string): User {
   const profile: User = JSON.parse(saved);
+  if (accountServerConfigured && localStorage.getItem('genc_imported_v1:' + profile.id)) {
+    delete profile.collection;
+    return profile;
+  }
   if (profile.collection) profile.collection = migrateCollection(profile.collection, legacyItemStart());
   return applyCharmGifts(profile, loadCharmGifts());
 }
@@ -25,7 +30,8 @@ export function loadLocalProfile(id: string): User | undefined {
 }
 
 export function saveLocalProfile(user: User) {
-  const profile = JSON.stringify(user);
+  const profile = JSON.stringify(accountServerConfigured
+    ? { ...user, collection: undefined, charmGiftCursor: undefined } : user);
   localStorage.setItem(PROFILE_PREFIX + user.id, profile);
   localStorage.setItem('genc_user', profile);
 }

@@ -5,12 +5,8 @@ import * as T from 'three';
 import { CHARMS, companionPortrait, type CharmId } from '../utils/mysteryShop';
 import { arenaRig } from './arenaRig';
 
-export const houses = [
-  { name: 'Fern Lodge', x: -11, z: -10, color: '#8b8a69' },
-  { name: 'Ember House', x: 11, z: -10, color: '#aa785d' },
-  { name: 'Moon Cabin', x: -11, z: 10, color: '#7986a4' },
-  { name: 'Old Mill', x: 11, z: 10, color: '#807387' },
-];
+import { houses } from './nightGuide';
+export { houses };
 
 interface Point { x: number; z: number; floor?: number; elevation?: number }
 
@@ -78,6 +74,31 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     return map;
   }
   const wood=surface(true),stone=surface(false);
+  // A repeating grass albedo with large, soft patches and fine blade detail.
+  const lawn=document.createElement('canvas');
+  lawn.width=lawn.height=512;
+  const turf=lawn.getContext('2d')!;
+  turf.fillStyle='#516647';
+  turf.fillRect(0,0,512,512);
+  let seed=42;
+  const rand=()=> (seed=seed*16807%2147483647)/2147483647;
+  for(let i=0;i<150;i++){
+    const x=rand()*512,z=rand()*512,r=12+rand()*75;
+    const patch=turf.createRadialGradient(x,z,0,x,z,r);
+    patch.addColorStop(0,i%2?'#182e24aa':'#93904777');
+    patch.addColorStop(1,'transparent');
+    turf.fillStyle=patch;
+    turf.fillRect(x-r,z-r,r*2,r*2);
+  }
+  for(let i=0;i<48000;i++){
+    turf.fillStyle=i%3?'#c4cb8355':'#0a2419aa';
+    turf.fillRect(rand()*512,rand()*512,.6+rand(),1+rand()*4);
+  }
+  const sod=new T.CanvasTexture(lawn);
+  sod.colorSpace=T.SRGBColorSpace;
+  sod.wrapS=sod.wrapT=T.RepeatWrapping;
+  sod.repeat.set(6,6);
+  sod.anisotropy=quality==='low'?1:4;
   const materials = new Map<string, T.MeshStandardMaterial>();
   function box(group: T.Group, w: number, h: number, d: number, color: string, x: number, y: number, z: number) {
     let material = materials.get(color);
@@ -106,11 +127,19 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     box(tunnel, .26, .65, .26, '#ad8274', x, -2.6, -1.5);
     box(tunnel, .26, .65, .26, '#ad8274', x, -2.6, 1.5);
   }
-  box(town, 44, .5, 44, '#435c44', 0, -.29, 0);
+  const ground=box(town,44,.5,44,'#ffffff',0,-.29,0);
+  ground.material=new T.MeshStandardMaterial({map:sod,roughness:1,bumpMap:quality==='low'?null:sod,bumpScale:.06});
   box(plaza, 16, .5, 16, '#403d61', 0, -.28, 0);
   box(plaza, 12, .1, 12, '#564a6a', 0, 0, 0);
   const street=box(town, 42, .07, 4.6, '#4c4a57', 0, 0, 0);
   const path=box(town, 4.6, .07, 42, '#53525c', 0, 0, 0);
+  for(const road of [street,path]){
+    const paving=stone.clone();
+    paving.repeat.set(road===street?10:1,road===street?1:10);
+    paving.anisotropy=4;
+    road.material=new T.MeshStandardMaterial({color:'#777985',map:paving,bumpMap:quality==='low'?null:paving,bumpScale:.055});
+  }
+  path.position.y=-.004;
   for (const z of [-2.75, 2.75]) box(town, 41, .16, .88, '#8e8491', 0, .04, z);
   for (const x of [-2.75, 2.75]) box(town, .88, .16, 41, '#8e8491', x, .04, 0);
 
@@ -223,6 +252,19 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     }
     return { floor, upper, door, hinge, wardrobe, lamp };
   });
+  const glow=document.createElement('canvas');
+  glow.width=glow.height=128;
+  const paint=glow.getContext('2d')!;
+  const pool=paint.createRadialGradient(64,64,0,64,64,64);
+  pool.addColorStop(0,'#ffdb95cc');
+  pool.addColorStop(.35,'#ffb45465');
+  pool.addColorStop(1,'#ff944000');
+  paint.fillStyle=pool;
+  paint.fillRect(0,0,128,128);
+  const halo=new T.CanvasTexture(glow);
+  halo.colorSpace=T.SRGBColorSpace;
+  const spill=new T.MeshBasicMaterial({map:halo,transparent:true,depthWrite:false,blending:T.AdditiveBlending,opacity:.62});
+  const bulb=new T.SpriteMaterial({map:halo,transparent:true,depthWrite:false,blending:T.AdditiveBlending});
   const lamps: T.Mesh<T.BoxGeometry, T.MeshStandardMaterial>[] = [];
   for (const x of [-16, -6, 6, 16]) for (const z of [-3.2, 3.2]) {
     box(town, .12, 2.8, .12, '#333047', x, 1.4, z);
@@ -230,6 +272,14 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     light.material = light.material.clone();
     light.material.emissive.set('#ffb85b');
     lamps.push(light);
+    const sheen=new T.Mesh(new T.PlaneGeometry(6.8,6.8),spill);
+    sheen.rotation.x=-Math.PI/2;
+    sheen.position.set(x,.135,z);
+    const flare=new T.Sprite(bulb);
+    flare.position.copy(light.position);
+    flare.scale.setScalar(1.9);
+    town.add(sheen,flare);
+    box(town,.58,.1,.48,'#292c37',x,3,z);
     box(town, 1.4, .43, .42, '#715745', x + 1.45, .26, z);
   }
   const portals=new T.Group();
@@ -279,12 +329,40 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
   const moon = new T.Mesh(new T.SphereGeometry(3,32,20),new T.MeshBasicMaterial({color:'#fff5d8',fog:false}));
   moon.position.set(-23,17,-53);
   scene.add(moon);
+  const sky=new T.Mesh(new T.SphereGeometry(85,32,24),new T.ShaderMaterial({
+    side:T.BackSide,depthWrite:false,
+    vertexShader:`varying vec3 dir;
+      void main(){dir=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec3 dir;
+      void main(){
+        vec3 n=normalize(dir);
+        float rim=exp(-max(n.y,0.)*5.);
+        float halo=pow(max(0.,dot(n,normalize(vec3(-23.,17.,-53.)))),62.);
+        gl_FragColor=vec4(mix(vec3(.003,.009,.038),vec3(.143,.19,.29),rim)+vec3(.54,.58,.68)*halo,1.);
+        #include <colorspace_fragment>
+      }`
+  }));
+  sky.renderOrder=-5;
+  town.add(sky);
   const pine = new T.InstancedMesh(new T.ConeGeometry(2,6,9),new T.MeshStandardMaterial({color:'#244346'}),120);
   for(let i=0;i<120;i++){
     const radius=24+(i%7);
     pine.setMatrixAt(i,matrix.makeTranslation(Math.sin(i*2.4)*radius,2+i%4,Math.cos(i*2.4)*radius));
   }
   town.add(pine);
+  // Vary the crown layers and silhouettes along the forest boundary.
+  const boughs=new T.InstancedMesh(new T.ConeGeometry(1,1,10),new T.MeshStandardMaterial({color:'#ffffff'}),360);
+  for(let i=0;i<120;i++){
+    const angle=i*2.4,radius=24+i%7,height=4+rand()*6;
+    for(let tier=0;tier<3;tier++){
+      const width=(2.3-tier*.45)*(.75+rand()*.45);
+      matrix.makeScale(width,height*.55,width);
+      matrix.setPosition(Math.sin(angle)*radius,height*(.38+.2*tier),Math.cos(angle)*radius);
+      boughs.setMatrixAt(i*3+tier,matrix);
+      boughs.setColorAt(i*3+tier,new T.Color().setHSL(.43+rand()*.09,.32,.06+tier*.018+rand()*.04));
+    }
+  }
+  town.add(boughs);
   for(const side of [-1,1]){
     box(town,.16,3,.16,'#834333',side*2+5,1.5,-17);
     for(const offset of [-.32,.32]) box(town,.035,2.3,.035,'#aaa0a0',5+side*.92+offset,1.85,-17);
@@ -308,23 +386,9 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
     crowns.setMatrixAt(i,matrix);
   }
   town.add(crowns);
-  const halo=document.createElement('canvas');
-  halo.width=halo.height=96;
-  const brush=halo.getContext('2d')!;
-  const glow=brush.createRadialGradient(48,48,0,48,48,48);
-  glow.addColorStop(0,'#fffbd9');glow.addColorStop(.17,'#ffb74b88');glow.addColorStop(1,'#ff7a1000');
-  brush.fillStyle=glow;brush.fillRect(0,0,96,96);
-  const haze=new T.SpriteMaterial({map:new T.CanvasTexture(halo),blending:T.AdditiveBlending,depthWrite:false});
-  for(const lamp of lamps){
-    const flare=new T.Sprite(haze);
-    flare.position.copy(lamp.position);flare.scale.set(2.3,2.3,1);
-    town.add(flare);
-    const pool=new T.Mesh(new T.PlaneGeometry(5,5),new T.MeshBasicMaterial({map:haze.map,transparent:true,opacity:.48,depthWrite:false,blending:T.AdditiveBlending}));
-    pool.rotation.x=-Math.PI/2;pool.position.set(lamp.position.x,.133,lamp.position.z);town.add(pool);
-  }
   const walls:T.Mesh[]=[];
   town.traverse(node=>{
-    if(node instanceof T.Mesh && !(node instanceof T.InstancedMesh) && (node.geometry.parameters.height>.38 || node.geometry.parameters.depth>2)) walls.push(node);
+    if(node instanceof T.Mesh && node.geometry instanceof T.BoxGeometry && !(node instanceof T.InstancedMesh) && (node.geometry.parameters.height>.38 || node.geometry.parameters.depth>2)) walls.push(node);
   });
   // Keep wall meshes for camera raycasts and batch static architecture by material.
   for (const parent of [town, ...homes.map(home => home.floor.parent!)]) {
@@ -360,7 +424,7 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
   const clouds = new T.Group();
   if(quality!=='low'){
     for(let i=0;i<12;i++){
-      const cloud=new T.Sprite(new T.SpriteMaterial({map:haze.map,color:'#8eacff',opacity:.16,transparent:true,depthWrite:false,fog:false}));
+      const cloud=new T.Sprite(new T.SpriteMaterial({map:halo,color:'#8eacff',opacity:.16,transparent:true,depthWrite:false,fog:false}));
       cloud.position.set((i%6-3)*12,10+i%5,-34+i%3);cloud.scale.set(29,6,1);clouds.add(cloud);
     }
     if(quality==='high')for(const lamp of lamps){
@@ -372,8 +436,9 @@ function createStage(scene: T.Scene, quality: 'standard' | 'low' | 'high') {
   return { portals,street,path,grass,crowns,border,clouds,town, plaza, tunnel, homes, lamps, marker, key, monster, watcher, walls };
 }
 
-export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,flashes:true,particles:true}, spectating=false, preview, motion, podium=false, angle, quality, pitch=.32, zoom=7.2, onRotate, onZoom }: {
+export default function ShelterArenaScene({ trail, snapshot, subject, fx={shake:true,flashes:true,particles:true}, spectating=false, preview, motion, podium=false, angle, quality, pitch=.32, zoom=7.2, onRotate, onZoom }: {
   fx?:{shake:boolean;flashes:boolean;particles:boolean};
+  trail?: Point[];
   snapshot?: ArenaSnapshot;
   subject?: string;
   spectating?: boolean;
@@ -388,8 +453,8 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
   quality: 'standard' | 'low' | 'high';
 }) {
   const host = useRef<HTMLDivElement>(null);
-  const latest = useRef({ snapshot, subject, angle, zoom, pitch, spectating, fx, motion });
-  latest.current = { snapshot, subject, angle, zoom, pitch, spectating, fx, motion };
+  const latest = useRef({ trail, snapshot, subject, angle, zoom, pitch, spectating, fx, motion });
+  latest.current = { trail, snapshot, subject, angle, zoom, pitch, spectating, fx, motion };
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
@@ -426,6 +491,15 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
     scene.add(rim);
     if(preview){const fill=new T.DirectionalLight(0xffeedb,1.6);fill.position.set(2,3,5);scene.add(fill)}
     const stage = preview ? null : createStage(scene, quality);
+    const arrow=new T.Shape();
+    arrow.moveTo(0,.46);
+    for(const [x,y] of [[.5,0],[.5,-.23],[0,.12],[-.5,-.23],[-.5,0],[0,.46]]) arrow.lineTo(x,y);
+    const arrows=new T.InstancedMesh(new T.ShapeGeometry(arrow).rotateX(-Math.PI/2),
+      new T.MeshBasicMaterial({color:'#ffdf77',side:T.DoubleSide,transparent:true,opacity:.94,depthWrite:false}),12);
+    arrows.frustumCulled=false;
+    arrows.count=0;
+    scene.add(arrows);
+    const pose=new T.Matrix4();
     // Two fixed-size draw buffers, independent of the number of runners.
     function pool(n:number,size:number,color:string) {
       const geometry=new T.BufferGeometry();
@@ -656,6 +730,24 @@ export default function ShelterArenaScene({ snapshot, subject, fx={shake:true,fl
           air.data.setXYZ(j,x,y,z);
         }
         air.data.needsUpdate=true;
+        let countArrows=0,from:Pick<Point,"x"|"z">=focus;
+        let step=1.15;
+        for(const to of latest.current.trail ?? []){
+          const dx=to.x-from.x,dz=to.z-from.z,len=Math.hypot(dx,dz);
+          while(step<len && countArrows<12){
+            const x=from.x+dx*step/len,z=from.z+dz*step/len;
+            const ramp=houses.find(h=>Math.abs(x-h.x+2.3)<.72 && z-h.z>=-1.4 && z-h.z<=2.75);
+            const y=ramp ? .36+2.55*T.MathUtils.clamp((ramp.z+2.6-z)/3.5,0,1) : .23;
+            pose.makeRotationY(Math.atan2(-dx,-dz));
+            pose.setPosition(x,underground?-2.8:Math.max(y,focus.y>2.5?2.8:.23),z);
+            arrows.setMatrixAt(countArrows++,pose);
+            step+=1.65;
+          }
+          step-=len;
+          from=to;
+        }
+        arrows.count=countArrows;
+        arrows.instanceMatrix.needsUpdate=true;
         const climbing=indoor && focus.y>.15 && focus.y<2.6;
         camera.fov=T.MathUtils.damp(camera.fov,climbing?80:indoor?69:61,7,dt);
         camera.updateProjectionMatrix();

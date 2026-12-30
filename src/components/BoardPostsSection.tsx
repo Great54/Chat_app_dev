@@ -113,9 +113,6 @@ export default function BoardPostsSection({
           </div>
 
           <div className="flex items-start gap-2.5">
-            <div className="w-8 h-8 rounded-xl overflow-hidden bg-zinc-800 shrink-0 mt-0.5">
-              <img src={user.photoUrl} alt={user.displayName} className="w-full h-full object-cover" />
-            </div>
             <div className="flex-1">
               <textarea
                 rows={2}
@@ -230,14 +227,9 @@ export default function BoardPostsSection({
 
                 {/* Dark gradient overlay for readability */}
                 <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent flex flex-col justify-between p-1.5 sm:p-2.5">
-                  {/* Top Bar: Author Avatar & Name + Report Flag Button */}
+                  {/* Top Bar: Author Name + Report Flag Button */}
                   <div className="flex items-center justify-between gap-1 min-w-0">
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <img
-                        src={post.authorPhotoUrl}
-                        alt={post.authorDisplayName}
-                        className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg object-cover ring-1 ring-white/20 shrink-0"
-                      />
                       <span className="text-[10px] sm:text-[11px] font-bold text-white truncate drop-shadow">
                         {post.authorDisplayName.split(' ')[0]}
                       </span>
@@ -314,21 +306,6 @@ export default function BoardPostsSection({
                 }
                 className="flex items-center gap-2.5 cursor-pointer min-w-0 group"
               >
-                <div
-                  className={`w-9 h-9 rounded-xl overflow-hidden p-0.5 shrink-0 ${
-                    activePost.authorVipTier === 'elite'
-                      ? 'bg-gradient-to-tr from-pink-500 to-purple-500'
-                      : activePost.authorVipTier === 'pro'
-                      ? 'bg-gradient-to-tr from-amber-400 to-yellow-300'
-                      : 'bg-zinc-800'
-                  }`}
-                >
-                  <img
-                    src={activePost.authorPhotoUrl}
-                    alt={activePost.authorDisplayName}
-                    className="w-full h-full object-cover rounded-[9px]"
-                  />
-                </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <span className="font-extrabold text-xs sm:text-sm text-white group-hover:text-purple-300 transition-colors truncate">
@@ -462,11 +439,6 @@ export default function BoardPostsSection({
                         key={c.id}
                         className="p-3 rounded-xl bg-white/[0.03] flex items-start gap-2.5 text-xs"
                       >
-                        <img
-                          src={c.authorPhoto}
-                          alt={c.authorName}
-                          className="w-7 h-7 rounded-lg object-cover bg-zinc-800 shrink-0 mt-0.5"
-                        />
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between gap-1">
                             <span className="font-bold text-white text-[11px] truncate">
@@ -548,11 +520,6 @@ export default function BoardPostsSection({
               <form onSubmit={handleSubmitReport} className="p-4 space-y-4">
                 {/* Post Summary Preview */}
                 <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/5 flex items-center gap-2.5">
-                  <img
-                    src={reportingPost.authorPhotoUrl}
-                    alt={reportingPost.authorDisplayName}
-                    className="w-8 h-8 rounded-lg object-cover bg-zinc-800 shrink-0"
-                  />
                   <div className="min-w-0 flex-1">
                     <span className="font-bold text-xs text-zinc-200 truncate block">
                       Post by @{reportingPost.authorUsername}

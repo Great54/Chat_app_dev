@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from bson import ObjectId
 from fastapi import Depends
 
-from server import api_router, db, effective_vip_tier, get_current_user
+from shared import notification_connections, api_router, db, effective_vip_tier, get_current_user
 
 # ==================== LEADERBOARD ====================
 
@@ -56,10 +56,10 @@ async def get_coins_leaderboard(limit: int = 50):
     ]
 
 @api_router.get("/leaderboard/points")
-async def get_points_leaderboard(limit: int = 50):
+async def get_points_leaderboard(limit: int = 50, online: bool = False):
     """Points earned: +10 per game win, +5 per runner-up, +30/20/10 in tournaments."""
     users = await db.users.find(
-        {"pointsEarned": {"$gt": 0}}
+        {"pointsEarned": {"$gt": 0}, **({"_id": {"$in": [ObjectId(uid) for uid in notification_connections]}} if online else {})}
     ).sort("pointsEarned", -1).limit(limit).to_list(limit)
     return [
         {
@@ -77,7 +77,7 @@ async def get_points_leaderboard(limit: int = 50):
     ]
 
 @api_router.get("/leaderboard/coins-spent")
-async def get_coins_spent_leaderboard(limit: int = 50):
+async def get_coins_spent_leaderboard(limit: int = 50, online: bool = False):
     """Top spenders ranked by total coins spent (sum of negative coin_transactions).
 
     Excludes refunded entry-fee transactions — when a game is cancelled the
@@ -87,6 +87,7 @@ async def get_coins_spent_leaderboard(limit: int = 50):
         {
             "$match": {
                 "amount": {"$lt": 0},
+                **({"userId": {"$in": list(notification_connections)}} if online else {}),
                 "refunded": {"$ne": True},
             }
         },
@@ -128,9 +129,9 @@ async def get_active_leaderboard(limit: int = 50):
         {"$sort": {"messageCount": -1}},
         {"$limit": limit}
     ]
-    
+
     results = await db.messages.aggregate(pipeline).to_list(limit)
-    
+
     leaderboard = []
     for idx, result in enumerate(results):
         # Defensive: skip any non-ObjectId senderIds
@@ -149,6 +150,5 @@ async def get_active_leaderboard(limit: int = 50):
                 "messageCount": result["messageCount"],
                 "level": user.get("level", 0)
             })
-    
-    return leaderboard
 
+    return leaderboard

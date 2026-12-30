@@ -1,3 +1,5 @@
+import {useResumeChoice} from './utils/resume';
+import type { Room } from './types';
 import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import Navbar from './components/Navbar';
@@ -22,21 +24,20 @@ function AppInner() {
 }
 
 function AuthenticatedApp() {
-  const { user, isInteractionBlocked, updateProfile } = useAuth();
-  const [openCompanions, setOpenCompanions] = useState(false);
-  const [activeTab, setActiveTab] = useState<TabType>('rooms');
-  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
-  const [pendingRoomId, setPendingRoomId] = useState<string | null>(null);
-  const pendingRoom = INITIAL_ROOMS.find(room => room.id === pendingRoomId);
+  const { user, isInteractionBlocked, showWelcomeTour, dismissWelcomeTour } = useAuth();
+  const invite = new URLSearchParams(location.search).has('match');
+  const [activeTab,setActiveTab]=useResumeChoice<TabType>('main',['rooms','gaming','shop','profile','leaderboard'],'rooms',invite&&!showWelcomeTour?'gaming':undefined);
+  const [activeRoomId,setActiveRoomId]=useResumeChoice('room',['',...INITIAL_ROOMS.map(room=>room.id)],'',invite?'':undefined);
+  const [pendingRoom, setPendingRoom] = useState<Room | undefined>();
   const [privateMessagesOpen, setPrivateMessagesOpen] = useState(false);
   const [dmRecipient, setDmRecipient] = useState<MessageRecipient | null>(null);
 
   const isLight = activeTab === 'rooms' || activeTab === 'shop' || activeTab === 'profile' || Boolean(activeRoomId);
 
-  const handleSelectRoom = setPendingRoomId;
+  const handleSelectRoom = (id: string) => setPendingRoom(INITIAL_ROOMS.find(room => room.id === id));
 
   const handleLeaveRoom = () => {
-    setActiveRoomId(null);
+    setActiveRoomId('');
   };
 
   const handleOpenDm = (recipient?: MessageRecipient) => {
@@ -46,8 +47,7 @@ function AuthenticatedApp() {
   };
 
   const handleTabChange = (tab: TabType) => {
-    setActiveRoomId(null);
-    setOpenCompanions(false);
+    setActiveRoomId('');
     setActiveTab(tab);
   };
 
@@ -65,13 +65,12 @@ function AuthenticatedApp() {
           <RoomDetailView key={activeRoomId} roomId={activeRoomId} onBack={handleLeaveRoom} onOpenProfile={() => handleTabChange('profile')} onOpenDm={handleOpenDm} onOpenMessages={() => handleOpenDm()} />
         ) : (
           <div className="animate-fadeIn">
-            {activeTab === 'rooms' && <RoomsView onSelectRoom={handleSelectRoom} />}
+            {activeTab === 'rooms' && <RoomsView onSelectRoom={setPendingRoom} />}
             {activeTab === 'leaderboard' && <LeaderboardView onOpenDm={handleOpenDm} />}
-            {activeTab === 'gaming' && <GamingView onSelectRoom={handleSelectRoom} onOpenCollection={() => { handleTabChange('profile'); setOpenCompanions(true); }} />}
+            {activeTab === 'gaming' && <GamingView onSelectRoom={handleSelectRoom} />}
             {activeTab === 'shop' && <ShopView />}
             {activeTab === 'profile' && (
               <ProfileView
-                openCompanions={openCompanions}
                 onOpenShop={() => handleTabChange('shop')}
                 onOpenDm={handleOpenDm}
               />
@@ -82,20 +81,20 @@ function AuthenticatedApp() {
 
       <NotificationPopups />
 
-      {user.welcomeTourPending && (
-        <WelcomeTour key={user.id} onNavigate={handleTabChange}
-          onClose={() => updateProfile({ welcomeTourPending: false })} />
+      {showWelcomeTour && (
+        <WelcomeTour onNavigate={handleTabChange}
+          onClose={() => {handleTabChange(invite?'gaming':'rooms');dismissWelcomeTour();window.scrollTo(0,0)}} />
       )}
 
       {pendingRoom && <RoomWelcomeDialog key={pendingRoom.id} room={pendingRoom}
-        onClose={() => setPendingRoomId(null)}
+        onClose={() => setPendingRoom(undefined)}
         onEnter={() => {
           setActiveRoomId(pendingRoom.id);
-          setPendingRoomId(null);
+          setPendingRoom(undefined);
           playRoomEnterSound();
         }} />}
 
-      <PrivateMessages key={user.id} isOpen={privateMessagesOpen} recipient={dmRecipient}
+      <PrivateMessages isOpen={privateMessagesOpen} recipient={dmRecipient}
         onSelect={setDmRecipient} onClose={() => setPrivateMessagesOpen(false)} />
 
       {!activeRoomId && (

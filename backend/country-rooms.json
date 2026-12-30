@@ -1,0 +1,6 @@
+[
+  {"name": "India", "flag": "🇮🇳", "bio": "Namaste! Share your city's food, festivals and favourite cricket moments.", "scene": "taj-mahal", "landmark": "Taj Mahal"},
+  {"name": "Indonesia", "flag": "🇮🇩", "bio": "Selamat datang! Meet friends across the islands and swap local travel tips.", "scene": "borobudur", "landmark": "Borobudur"},
+  {"name": "Philippines", "flag": "🇵🇭", "bio": "Mabuhay! Talk music, island life and your go-to karaoke songs.", "scene": "chocolate-hills", "landmark": "Chocolate Hills"},
+  {"name": "Pakistan", "flag": "🇵🇰", "bio": "Salaam! Chat about cricket, street food and music from across Pakistan.", "scene": "faisal-mosque", "landmark": "Faisal Mosque"}
+]

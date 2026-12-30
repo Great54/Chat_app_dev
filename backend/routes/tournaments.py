@@ -21,14 +21,14 @@ from bson import ObjectId
 from fastapi import Depends, HTTPException
 from pydantic import BaseModel
 
-from server import (
+from shared import (
     api_router,
     db,
     add_coins,
     create_notification,
     get_current_user,
-    GAME_TYPES,
 )
+from routes.games import GAME_TYPES
 
 # ==================== TOURNAMENTS ====================
 # Knockout tournament with dynamic size (2-32) and dynamic entry fee.

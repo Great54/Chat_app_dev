@@ -24,7 +24,7 @@ export default function NotificationPopups() {
 
   useEffect(() => {
     if (!current) return;
-    const timer = window.setTimeout(() => setQueue(items => items.slice(1)), 6000);
+    const timer = window.setTimeout(() => setQueue(items => items.slice(1)), 4000);
     return () => window.clearTimeout(timer);
   }, [current]);
 

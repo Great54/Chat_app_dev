@@ -1,3 +1,5 @@
+import { accountServerConfigured, accountToken, serverRequest } from '../utils/accountApi';
+import { messagePrefix as MESSAGE_PREFIX } from '../utils/accountData';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, Send, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -17,7 +19,7 @@ interface PrivateMessage {
   read: boolean;
 }
 
-const MESSAGE_PREFIX = 'genc_private_message:';
+
 
 function messageContact(person: MessageRecipient): MessageRecipient {
   return {
@@ -52,7 +54,7 @@ export default function PrivateMessages({ isOpen, recipient, onSelect, onClose }
   const dialog = useRef<HTMLDialogElement>(null);
   const log = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState('');
-  const [messages, setMessages] = useState(() => loadMessages(user.id));
+  const [messages, setMessages] = useState<PrivateMessage[]>(() => accountServerConfigured ? [] : loadMessages(user.id));
 
   const people = new Map<string, MessageRecipient>();
   const conversations = new Map<string, PrivateMessage[]>();
@@ -61,6 +63,7 @@ export default function PrivateMessages({ isOpen, recipient, onSelect, onClose }
   }
   for (const message of messages) {
     const other = message.from.id === user.id ? message.to : message.from;
+    if (/^(user-[a-z]|friend-)/.test(other.id)) continue;
     if (other.id === user.id || isInteractionBlocked(other.id)) continue;
     people.set(other.id, { ...other, photoUrl: other.photoUrl || people.get(other.id)?.photoUrl });
     const thread = conversations.get(other.id) ?? [];
@@ -71,17 +74,36 @@ export default function PrivateMessages({ isOpen, recipient, onSelect, onClose }
   const activeMessages = activePerson ? conversations.get(activePerson.id) ?? [] : [];
 
   function resolvePerson(person: MessageRecipient): MessageRecipient {
+    if (accountServerConfigured) return person;
     const profile = loadLocalProfile(person.id);
     return { ...person, photoUrl: profile?.photoUrl || person.photoUrl };
   }
 
   useEffect(() => {
+    if (accountServerConfigured) {
+      setMessages([]);
+      let active = true;
+      let busy = false;
+      async function poll() {
+        if (busy || document.hidden) return;
+        busy = true;
+        try {
+          const rows = await serverRequest<PrivateMessage[]>('private-messages');
+          if (active) setMessages(prev => JSON.stringify(prev) === JSON.stringify(rows) ? prev : rows);
+        } catch (error) {
+          console.warn('Message refresh failed, retrying', error);
+        } finally { busy = false; }
+      }
+      void poll();
+      const timer = window.setInterval(poll, isOpen ? 3000 : 15000);
+      return () => { active = false; clearInterval(timer); };
+    }
     function refresh(event: StorageEvent) {
       if (!event.key || event.key.startsWith(MESSAGE_PREFIX)) setMessages(loadMessages(user.id));
     }
     window.addEventListener('storage', refresh);
     return () => window.removeEventListener('storage', refresh);
-  }, [user.id]);
+  }, [user.id, isOpen]);
 
   useEffect(() => {
     const element = dialog.current;
@@ -94,16 +116,39 @@ export default function PrivateMessages({ isOpen, recipient, onSelect, onClose }
 
     const unread = messages.filter(message => message.from.id === recipient.id && message.to.id === user.id && !message.read);
     if (unread.length === 0) return;
+    if (accountServerConfigured) {
+      const readIds = unread.map(m => m.id);
+      void serverRequest('private-messages', { readIds }).then(() =>
+        setMessages(prev => prev.map(m => readIds.includes(m.id) ? { ...m, read: true } : m))
+      ).catch(() => console.warn('Unable to mark messages read'));
+      return;
+    }
     for (const message of unread) {
       localStorage.setItem(MESSAGE_PREFIX + message.id, JSON.stringify({ ...message, read: true }));
     }
     setMessages(loadMessages(user.id));
   }, [isOpen, recipient, messages, user.id, isInteractionBlocked]);
 
-  function send(event: FormEvent<HTMLFormElement>) {
+  const [sending, setSending] = useState(false);
+  async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = draft.trim();
     if (!activePerson || activePerson.id === user.id || !text) return;
+    if (accountServerConfigured) {
+      if (sending) return;
+      setSending(true);
+      const token = accountToken();
+      try {
+        const saved = await serverRequest<PrivateMessage>('private-messages', { to: activePerson.id, text }, token);
+        if (token !== accountToken()) return;
+        setMessages(prev => prev.some(m => m.id === saved.id) ? prev : [...prev, saved]);
+        setDraft(prev => prev === draft ? '' : prev);
+        playMessageSound();
+      } catch {
+        window.alert('Could not send this message. Please try again.');
+      } finally { setSending(false); }
+      return;
+    }
     const message: PrivateMessage = {
       id: createId(),
       from: messageContact({ id: user.id, name: user.displayName, photoUrl: user.photoUrl }),
@@ -160,7 +205,7 @@ export default function PrivateMessages({ isOpen, recipient, onSelect, onClose }
               <input value={draft} onChange={(event) => setDraft(event.target.value)}
                 aria-label="Private message" placeholder="Write a private message…"
                 className="min-w-0 flex-1 rounded-xl bg-slate-100 px-3 py-2 text-base" />
-              <button type="submit" aria-label="Send private message" disabled={!draft.trim()}
+              <button type="submit" aria-label="Send private message" disabled={sending || !draft.trim()}
                 className="rounded-xl bg-violet-700 px-3 text-white disabled:opacity-40"><Send size={17} aria-hidden="true" /></button>
             </form>
           </>

@@ -1,7 +1,9 @@
-import { accountServerConfigured, serverRequest, serverSocket } from '../utils/accountApi';
+import {useResumeChoice} from '../utils/resume';
+import { usePublicEquipment } from '../utils/accountData';
+import { accountServerConfigured, roomImage, serverRequest, serverSocket } from '../utils/accountApi';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { RoomMember, Message } from '../types';
-import { INITIAL_ROOMS, INITIAL_MEMBERS, INITIAL_MESSAGES } from '../utils/storage';
+import { INITIAL_ROOMS } from '../utils/storage';
 import { useAuth } from '../contexts/AuthContext';
 import { playMessageSound, playNotificationSound } from '../utils/sound';
 import { ArrowLeft, Users, Send, Search } from 'lucide-react';
@@ -32,14 +34,14 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
   const { user, isInteractionBlocked } = useAuth();
   const room = INITIAL_ROOMS.find((r) => r.id === roomId) || INITIAL_ROOMS[0];
 
-  const [activeTab, setActiveTab] = useState<'chat' | 'posts'>('chat');
-  const scene = SCENE_BY_ROOM[roomId] ?? SCENE_BY_ROOM['room-world'];
+  const [activeTab, setActiveTab] = useResumeChoice('room:'+roomId,['chat','posts'] as const,'chat');
+  const [background, setBackground] = useState<string>();
+  const scene = background ?? room.roomBackground ?? SCENE_BY_ROOM[roomId] ?? SCENE_BY_ROOM['room-world'];
   const photo = user.photoUrl?.replace(/^\/public\//, '/');
   const [searchOpen, setSearchOpen] = useState(false);
   const [search, setSearch] = useState('');
 
   const [members, setMembers] = useState<RoomMember[]>(() => {
-    const list = accountServerConfigured ? [] : INITIAL_MEMBERS[roomId] || INITIAL_MEMBERS['room-world'];
     return [
       {
         userId: user.id,
@@ -54,15 +56,16 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
         y: 68,
         isSelf: true,
       },
-      ...list,
+
     ];
   });
 
   const [profileRevision, refreshProfiles] = useState(0);
+  const equipment = usePublicEquipment(activeTab === 'chat' ? members.filter(m => !m.isSelf).map(m => m.userId) : []);
   const memberCollections = useMemo(() => members.map(member => ({
     id: member.userId,
-    collection: member.isSelf ? user.collection : loadLocalProfile(member.userId)?.collection,
-  })), [members, user.collection, profileRevision]);
+    collection: member.isSelf ? user.collection : accountServerConfigured ? equipment[member.userId] : loadLocalProfile(member.userId)?.collection,
+  })), [members, user.collection, profileRevision, equipment]);
   const nextGuestItemExpiry = Math.min(...memberCollections
     .filter(member => member.id !== user.id)
     .flatMap(member => member.collection?.inlays.map(item => item.expiresAt) ?? []));
@@ -97,10 +100,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
     );
   }, [user.photoUrl, user.displayName, user.vipTier]);
 
-  const [messages, setMessages] = useState<Message[]>(() => {
-    if (accountServerConfigured) return [];
-    return INITIAL_MESSAGES[roomId] || INITIAL_MESSAGES['room-world'];
-  });
+  const [messages, setMessages] = useState<Message[]>([]);
 
   const [liveRoom, setLiveRoom] = useState<string>();
   const [chatError, setChatError] = useState('');
@@ -118,12 +118,13 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
     });
     async function prepare() {
       try {
-        const rooms = await serverRequest<{ id: string; roomName: string }[]>('rooms');
+        const rooms = await serverRequest<{ id: string; roomName: string; roomBackground?: string }[]>('rooms');
         const remote = rooms.find(item => item.roomName === room.roomName);
         if (!remote) throw new Error('This room is not available on the server.');
         if (disposed) return;
         await serverRequest(`rooms/${remote.id}/join`, {});
         if (disposed) return;
+        if (room.flag) setBackground(roomImage(remote.roomBackground));
         joined = remote.id;
         connect(remote.id);
       } catch (error) {
@@ -159,7 +160,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
         if (packet.type === 'new_message') {
           mergeMessages([packet.message]);
           if (packet.message.senderId !== user.id) playMessageSound();
-        } else if (packet.type === 'user_joined' || packet.type === 'user_left') {
+        } else if (packet.type === 'roster_changed' || packet.type === 'user_joined' || packet.type === 'user_left') {
           void refreshRoster(id).catch(() => undefined);
         } else if (packet.type === 'ready') {
           void refreshRoster(id).catch(() => undefined);
@@ -178,6 +179,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
       socket.onclose = event => {
         if (disposed) return;
         setLiveRoom(undefined);
+        setMembers(prev => prev.filter(m => m.isSelf));
         setChatError(event.code === 1008 ? 'Sign in and rejoin the room to chat.' : 'Live chat disconnected. Reconnecting…');
         if (event.code !== 1008) reconnect = window.setTimeout(() => connect(id), 2000);
       };
@@ -189,7 +191,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
       socket?.close();
       if (joined) void serverRequest(`rooms/${joined}/leave`, {}).catch(() => undefined);
     };
-  }, [room.roomName, user.id]);
+  }, [room.roomName, room.flag, user.id]);
 
   const [inputText, setInputText] = useState('');
   const [selectedProfile, setSelectedProfile] = useState<(RoomMember & { id: string }) | null>(null);
@@ -269,34 +271,6 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
     setMessages((prev) => [...prev, newMsg]);
     playMessageSound();
 
-    // Friendly reply from a room member
-    setTimeout(() => {
-      const otherMembers = members.filter((m) => !m.isSelf);
-      if (otherMembers.length === 0) return;
-      const responder = otherMembers[Math.floor(Math.random() * otherMembers.length)];
-
-      const replies = [
-        `Totally agree with you @${user.displayName}! 🙌`,
-        `Loving the park vibez here in ${room.roomName}! ☀️`,
-        `Awesome energy in the room! ✨`,
-        `Welcome to the lounge @${user.displayName}!`,
-        `Great seeing you here! 🌟`,
-      ];
-      const replyText = replies[Math.floor(Math.random() * replies.length)];
-
-      const botMsg: Message = {
-        id: `m-bot-${Date.now()}`,
-        roomId,
-        senderId: responder.userId,
-        senderName: responder.displayName,
-        senderPhoto: responder.photoUrl,
-        senderVipTier: responder.vipTier,
-        messageText: replyText,
-        createdAt: 'Just now',
-      };
-      setMessages((prev) => [...prev, botMsg]);
-      playNotificationSound();
-    }, 1800);
   };
 
   return (
@@ -325,7 +299,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
         </div>
       </header>
 
-      <div className="room-screen__panes">
+      <div className={activeTab === 'chat' ? 'room-screen__panes' : 'grid min-h-0 flex-1 grid-rows-1'}>
         <section aria-label={activeTab === 'chat' ? 'Room chat' : 'Room posts'}
           className={`flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border ${activeTab === 'chat' ? 'room-chat--dark' : 'border-violet-100 bg-white'}`}>
           <div className="room-chat__toolbar grid shrink-0 grid-cols-2 gap-1.5 border-b border-violet-100 bg-violet-50 p-1">
@@ -376,6 +350,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
 
         </section>
 
+        {activeTab === 'chat' && (
         <div ref={canvasRef} onClick={handleCanvasClick} aria-label="Room avatars"
           className="room-scene relative overflow-hidden rounded-2xl bg-violet-100 bg-cover bg-center select-none"
           style={{ backgroundImage: `url(${scene})` }}>
@@ -409,6 +384,7 @@ export default function RoomDetailView({ roomId, onBack, onOpenDm, onOpenMessage
             );
           })}
         </div>
+        )}
       </div>
 
       {activeTab === 'chat' && (

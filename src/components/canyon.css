@@ -1,0 +1,87 @@
+.canyon{position:fixed;inset:0;background:#0a1018;color:white;z-index:99999;font:600 14px system-ui;isolation:isolate}
+.canyon canvas{position:absolute;width:100%;height:100%;z-index:-1}
+.canyon header,.canyon footer,.canyon section div{display:flex;align-items:center;justify-content:space-between;gap:7px}
+.canyon header{padding:max(14px,env(safe-area-inset-top)) 18px 14px;background:linear-gradient(#050a16dc,transparent);font-size:22px;font-weight:1000;font-style:italic}
+.canyon em,.canyon small,.canyon b{color:#cafe44}
+.canyon section,.canyon aside{background:#0a111ded;padding:16px;border:1px solid #ffffff37;border-radius:20px;position:absolute;bottom:max(12px,env(safe-area-inset-bottom));left:3%;width:min(94%,420px);max-height:56%;overflow:auto}
+.canyon section div,.canyon p{margin:9px 0}
+.canyon p{color:#d5dceb;font-size:12px;line-height:1.45}
+.canyon button,.canyon input,.canyon select{background:#233044;border-radius:10px;color:white;padding:12px 6px;min-width:0;font:bold 13px system-ui;flex:1;touch-action:none}
+.canyon header button{flex:none;padding:10px 14px}
+.canyon button{cursor:pointer;user-select:none}
+.canyon button:disabled{opacity:.55}
+.canyon button[aria-pressed=true],.canyon button:active{background:white;color:#131927}
+.canyon .hot{background:#cafe44;color:#101b18}
+.canyon aside{bottom:auto;top:12%;width:auto}
+.canyon progress{accent-color:#cafe44;width:100%}
+.canyon footer{position:absolute;bottom:max(16px,env(safe-area-inset-bottom));left:5%;width:90%}
+.canyon footer button{font-size:26px;min-height:68px;max-width:150px}
+.canyon footer .hot{font-size:16px;flex:1.5}
+.canyon .count{position:absolute;left:50%;top:35%;transform:translateX(-50%);font:italic 1000 96px system-ui;text-shadow:0 4px 18px #000}
+@media(max-aspect-ratio:1/1){.canyon:has(section) canvas{height:51%}}
+@media(min-aspect-ratio:1/1){.canyon:has(section) canvas{width:60%;right:0}.canyon section{width:39%;max-height:76%}}
+.canyon:has(footer) header strong{display:none}
+.canyon:has(footer) header{justify-content:flex-end;padding:10px}
+.canyon:has(footer) aside{top:8px;left:2%;width:calc(98% - 104px);max-width:380px;padding:6px 12px;display:grid;grid-template-columns:1fr auto;align-items:center;border-radius:14px}
+.canyon aside b{font:italic 900 21px system-ui}
+.canyon aside small{font-size:10px}
+.canyon aside progress{grid-column:1/-1;height:6px}
+.canyon .mirror{position:absolute;left:50%;transform:translateX(-50%);top:76px;width:min(53%,300px);aspect-ratio:3.8;box-sizing:border-box;border:4px solid #161c27;border-radius:10px;box-shadow:0 2px 8px #0009,inset 0 0 10px #0008;pointer-events:none}
+.canyon .telemetry{position:absolute;left:50%;transform:translateX(-50%);top:calc(82px + min(13.95vw,79px));white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;background:#0a1019cf;padding:4px 12px;border-radius:14px;font-size:12px}
+.canyon footer button.wheel,.canyon footer button.bottle{flex:none;background:none;padding:0;touch-action:none;filter:drop-shadow(0 4px 5px #0009);color:white}
+.canyon footer button.wheel{width:min(35vw,150px,29vh);border-radius:50%}
+.canyon footer button.bottle{width:min(19vw,78px,17vh);font-size:16px}
+.canyon .wheel svg,.canyon .bottle svg{width:100%;display:block;pointer-events:none;transition:transform .1s}
+.canyon .bottle:active svg{transform:scale(1.1);filter:drop-shadow(0 0 10px cyan)}
+.canyon .pickup{position:absolute;left:50%;transform:translateX(-50%);top:29%;font:italic 950 26px system-ui;color:#9efcff;text-shadow:0 2px 7px #06213c}
+.canyon section h2{font-size:20px;margin-bottom:12px}
+.canyon section button.hot{margin-right:5px}
+.canyon,.canyon *{box-sizing:border-box}
+.canyon{touch-action:none;overscroll-behavior:none;user-select:none;font-variant-numeric:tabular-nums}
+.canyon button{border:1px solid #ffffff18}
+.canyon section{background:linear-gradient(125deg,#121c2dfc,#080d16fc);border-radius:16px;box-shadow:0 9px 40px #030a1699}
+.canyon section small{font-weight:850;letter-spacing:.12em;font-size:10px}
+.canyon section button,.canyon select,.canyon input{font-size:12px}
+.canyon:has(.map) header{padding:10px;justify-content:flex-end}
+.canyon:has(.map) header strong{display:none}
+.canyon:has(.map) aside{top:10px;bottom:auto;left:10px;width:min(calc(100% - 113px),265px);grid-template-columns:1fr auto;display:grid;align-items:center;border-radius:12px;padding:6px 12px;gap:2px 10px;background:#08101be6;box-shadow:0 3px 14px #050c151f}
+.canyon aside span{font:700 10px system-ui;color:#d9e3ec;letter-spacing:.05em}
+.canyon aside :is(strong,span:nth-of-type(2)){text-align:right}
+.canyon .tach{height:6px;width:100%;accent-color:#ffb626}
+.canyon aside progress{grid-column:auto;width:100%;height:5px}
+.canyon .tools{display:flex;position:absolute;top:74px;right:10px;gap:5px;flex-direction:column}
+.canyon .tools button{background:#111a26e8;font-size:11px;padding:8px 10px}
+.canyon .map{position:absolute;width:min(13vw,70px);top:20%;left:12px;filter:drop-shadow(0 2px 2px #05102066)}
+.canyon .mirror{top:78px;width:min(43%,244px)}
+.canyon .telemetry{top:calc(84px + min(11.32vw,64px));max-width:72%;font-size:11px}
+.canyon footer{width:96%;left:2%;align-items:flex-end;gap:4px}
+.canyon footer button.wheel,.canyon footer button.bottle{border:none}
+.canyon footer button.wheel{width:min(32vw,175px,31vh);max-width:none}
+.canyon footer button.wheel svg{transition:none}
+.canyon footer button.bottle{width:min(14vw,71px,15vh);font-size:14px}
+.canyon .pedals{display:flex;align-items:end;gap:6px;width:min(48vw,290px);margin-left:auto;margin-right:2%}
+.canyon .pedals button{font:900 clamp(9px,2vw,13px) system-ui;letter-spacing:.025em;padding:4px 0;min-height:0;height:min(11vh,86px);color:white;border:2px solid #8293a3;border-radius:9px;background:linear-gradient(135deg,#495967,#101824 70%);box-shadow:0 5px 0 #121824,0 6px 20px #07112066;text-shadow:0 1px 2px #111}
+.canyon .pedals button:before{display:block;content:"";height:46%;margin:0 15% 6px;background:repeating-linear-gradient(0deg,#0b111a 0 3px,#5e6e77 3px 5px);border-radius:4px}
+.canyon .pedals button:active{transform:translateY(4px);filter:brightness(1.5)}
+.canyon .pedals .gas{height:min(15vh,117px);color:#ceff3f;border-color:#ceff3f}
+.canyon .pedals .stop{border-color:#ff755b;color:#ffa28b}
+.canyon .pedals .drift{height:min(9vh,70px);color:#82f6ff}
+.canyon .pausePanel{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#101928ee;padding:22px;box-shadow:0 0 0 100vmax #060c1988;z-index:5;border-radius:18px;text-align:center;white-space:nowrap}
+.canyon .pausePanel h2{margin:0 0 14px}.canyon .pausePanel button{padding:12px;margin:3px}
+@media(min-width:850px){.canyon .tools{top:10px;right:106px;flex-direction:row}.canyon .map{top:104px}}
+@media(max-height:520px){.canyon .map{width:42px;top:26%}.canyon .telemetry{top:8px;max-width:30%}.canyon .count{font-size:55px}.canyon .mirror{display:none}.canyon footer{bottom:6px}.canyon:has(.map) aside{width:203px;padding:4px 8px}.canyon aside b{font-size:16px}.canyon .tools{top:52px}}
+.canyon:has(.raceResult) canvas{height:66%;mask-image:linear-gradient(black 72%,transparent)}
+.canyon .raceResult{box-sizing:border-box;position:absolute;bottom:max(16px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(94%,500px);max-height:60%;overflow:auto;background:linear-gradient(125deg,#19263afa,#0b111efa);border:1px solid #ffffff35;border-radius:22px;padding:clamp(16px,3vh,26px);box-shadow:0 12px 46px #0006}
+.canyon .resultFlag{font-size:11px;letter-spacing:2px;font-weight:900;color:#cafe44}
+.canyon .resultFlag:before{content:'';display:inline-block;width:30px;height:12px;background:repeating-conic-gradient(#cafe44 0 25%,transparent 0 50%) 0 0/8px 8px;margin-right:10px;transform:skew(-12deg)}
+.canyon .raceResult h2{margin:10px 0 5px;font:italic 950 clamp(24px,5vw,36px)/1.08 system-ui;letter-spacing:-1px}
+.canyon .raceResult p{font-size:14px;margin:6px 0}
+.canyon .raceStats,.canyon .resultActions{display:flex;gap:9px}
+.canyon .raceStats{padding:15px 0;margin:16px 0;border-block:1px solid #ffffff21}
+.canyon .raceStats div{flex:1;color:#a8b7cb;font:800 10px system-ui;letter-spacing:.06em}
+.canyon .raceStats strong{display:block;margin-top:4px;color:white;font:bold clamp(15px,3.5vw,20px) system-ui;letter-spacing:0}
+.canyon .resultActions button{min-height:46px}
+@media(min-aspect-ratio:1/1){
+.canyon:has(.raceResult) canvas{width:56%;height:100%;right:0;mask-image:linear-gradient(90deg,transparent,black 16%)}
+.canyon .raceResult{top:55%;bottom:auto;transform:translateY(-50%);left:3%;width:42%;max-height:78%}
+}

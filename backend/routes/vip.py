@@ -1,23 +1,18 @@
-"""VIP router — tier purchase, perks, Pro customization.
+"""VIP router — perks, Pro customization.
 
 Extracted from server.py during the P1 refactor (Jun 2026)."""
 
-import os
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Dict, Optional
 from bson import ObjectId
 from fastapi import Depends, HTTPException
 
-from server import (
+from shared import (
     api_router,
     db,
-    add_coins,
-    create_notification,
     get_current_user,
     get_tier_config,
     get_allowed_badge_ids,
-    create_room_activity,
-    _create_activity,
     _build_user_profile,
     VIP_TIERS_CONFIG,
     VIP_PRO_BADGES,
@@ -27,7 +22,6 @@ from server import (
     VIP_PRO_COLORS,
     VIP_PRO_MONTHLY_COINS,
     VIP_PRO_GRANT_INTERVAL_DAYS,
-    VipPurchase,
     VipProSettings,
     UserProfile,
 )
@@ -39,106 +33,17 @@ async def get_vip_tiers():
     """List available VIP tiers"""
     return list(VIP_TIERS_CONFIG.values())
 
-@api_router.post("/vip/purchase")
-async def purchase_vip(req: VipPurchase, current_user: dict = Depends(get_current_user)):
-    """Legacy coin purchases for deployments without paid subscriptions."""
-    if os.getenv("RAZORPAY_KEY_ID"):
-        raise HTTPException(410, "Subscribe to VIP through Razorpay.")
-    user_id = str(current_user["_id"])
-    
-    if req.tier not in VIP_TIERS_CONFIG:
-        raise HTTPException(status_code=400, detail="Invalid VIP tier")
-    
-    tier_config = VIP_TIERS_CONFIG[req.tier]
-    current_tier = current_user.get("vipTier")
-    
-    # Compute effective price (Pro upgrading to Elite pays difference)
-    effective_price = tier_config["price"]
-    if current_tier == "pro" and req.tier == "elite":
-        effective_price = tier_config["price"] - VIP_TIERS_CONFIG["pro"]["price"]
-    elif current_tier == req.tier:
-        raise HTTPException(status_code=400, detail=f"You already have {tier_config['name']}")
-    elif current_tier == "elite" and req.tier == "pro":
-        raise HTTPException(status_code=400, detail="Cannot downgrade from Elite to Pro")
-
-    # 🧪 TEST MODE — VIP subscriptions are FREE for everyone right now so the
-    # owner can verify the upgrade flow end-to-end. Remove this block to
-    # re-enable the coin price check. (See PRD backlog: "Re-gate VIP price.")
-    VIP_TEST_MODE_FREE = True
-    if VIP_TEST_MODE_FREE:
-        effective_price = 0
-
-    if current_user.get("coins", 0) < effective_price:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Need {effective_price} coins (you have {current_user.get('coins', 0)})"
-        )
-
-    # Deduct price (zero in test mode → no-op)
-    if effective_price > 0:
-        await add_coins(user_id, -effective_price, "vip_purchase", f"Purchased {tier_config['name']}")
-    # Award bonus coins
-    await add_coins(user_id, tier_config["bonusCoins"], "vip_bonus", f"{tier_config['name']} signup bonus")
-    
-    # Apply VIP tier + vouchers
-    await db.users.update_one(
-        {"_id": ObjectId(user_id)},
-        {"$set": {"vipTier": req.tier}, "$inc": {"vouchers": tier_config["vouchers"]}}
-    )
-    
-    # Notification
-    await create_notification({
-        "userId": user_id,
-        "title": f"👑 Welcome to {tier_config['name']}!",
-        "body": f"You received {tier_config['bonusCoins']} bonus coins and {tier_config['vouchers']} vouchers.",
-        "type": "achievement",
-        "createdAt": datetime.utcnow(),
-        "readStatus": False
-    })
-
-    # Feed activity (public to friends — VIP is a flex)
-    activity_type = "vip_purchased" if req.tier == "pro" else "elite_purchased" if req.tier == "elite" else "vip_purchased"
-    await _create_activity(
-        user_id=user_id,
-        actor_id=None,
-        activity_type=activity_type,
-        message=f"unlocked {tier_config['name']}",
-        metadata={
-            "tier": req.tier,
-            "tierName": tier_config["name"],
-            "bonusCoins": tier_config["bonusCoins"],
-            "vouchers": tier_config["vouchers"],
-        },
-        audience="friends",
-    )
-
-    # Also log to room feed if user is in a room
-    current_room_id = current_user.get("currentRoomId")
-    if current_room_id:
-        await create_room_activity(
-            room_id=current_room_id,
-            activity_type="vip_purchased",
-            actor_id=user_id,
-            metadata={
-                "tier": req.tier,
-                "tierName": tier_config["name"]
-            }
-        )
-
-    updated = await db.users.find_one({"_id": ObjectId(user_id)})
-    return _build_user_profile(updated)
-
 @api_router.get("/vip/vouchers")
 async def get_vouchers(current_user: dict = Depends(get_current_user)):
     """Get available shopping vouchers based on user's VIP tier"""
     tier = current_user.get("vipTier")
     voucher_count = current_user.get("vouchers", 0)
-    
+
     if not tier:
         return {"vouchers": [], "available": 0, "vipTier": None}
-    
+
     discount = VIP_TIERS_CONFIG[tier]["voucherDiscount"]
-    
+
     sample_vouchers = [
         {"brand": "Amazon", "discount": f"{discount}% OFF", "icon": "cart"},
         {"brand": "Starbucks", "discount": f"{discount}% OFF", "icon": "cafe"},
@@ -147,7 +52,7 @@ async def get_vouchers(current_user: dict = Depends(get_current_user)):
         {"brand": "Uber Eats", "discount": f"{discount}% OFF", "icon": "fast-food"},
         {"brand": "Nike", "discount": f"{discount}% OFF", "icon": "fitness"},
     ]
-    
+
     return {
         "vouchers": sample_vouchers,
         "available": voucher_count,
@@ -260,4 +165,3 @@ async def update_vip_pro_settings(payload: VipProSettings, current_user: dict = 
     return _build_user_profile(updated)
 
 # ==================== VIP ROUTES (continued) ====================
-

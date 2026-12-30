@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { X, Bell, CheckCheck, Gift, Trophy, Sparkles, Heart, UserPlus, MessageSquare } from 'lucide-react';
+import { ArrowLeft, CheckCheck, Gift, Trophy, Sparkles, Heart, UserPlus, MessageSquare } from 'lucide-react';
 
 interface NotificationsModalProps {
   isOpen: boolean;
@@ -11,6 +11,14 @@ export default function NotificationsModal({ isOpen, onClose }: NotificationsMod
   const { notifications, markNotificationsAsRead } = useAuth();
   const [filter, setFilter] = useState<'all' | 'likes' | 'friends'>('all');
 
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const panel = dialog.current;
+    if (!isOpen || !panel) return;
+    panel.showModal();
+    return () => panel.close();
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const filtered = notifications.filter((n) => {
@@ -20,34 +28,23 @@ export default function NotificationsModal({ isOpen, onClose }: NotificationsMod
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fadeIn">
-      <div className="bg-[#120e24] border border-white/10 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl flex flex-col max-h-[85vh]">
-        {/* Header */}
-        <div className="p-4 border-b border-white/10 flex items-center justify-between bg-zinc-900/60">
-          <div className="flex items-center gap-2">
-            <Bell className="w-5 h-5 text-purple-400" />
-            <h3 className="font-extrabold text-base text-white">Notifications</h3>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              onClick={markNotificationsAsRead}
-              className="text-xs text-purple-300 hover:text-purple-200 font-semibold flex items-center gap-1 px-2 py-1 rounded bg-purple-500/10 border border-purple-500/20"
-            >
-              <CheckCheck className="w-3.5 h-3.5" />
-              <span>Mark all read</span>
-            </button>
-            <button
-              aria-label="Close notifications"
-              onClick={onClose}
-              className="p-1 rounded-lg text-zinc-400 hover:text-white transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
+    <dialog ref={dialog} aria-labelledby="notifications-title" onCancel={onClose}
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl bg-[#120e24] p-0 text-white shadow-2xl backdrop:bg-black/70 backdrop:backdrop-blur-sm">
+      <div className="flex max-h-[85dvh] flex-col overflow-hidden">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
+          <button type="button" onClick={onClose} className="flex min-h-11 items-center gap-1 rounded-xl bg-violet-500/20 px-3 text-sm font-bold text-violet-100 hover:bg-violet-500/40">
+            <ArrowLeft size={18} aria-hidden="true" /> Back
+          </button>
+          <h3 id="notifications-title" className="text-base font-extrabold">Notifications</h3>
+          <button type="button" onClick={markNotificationsAsRead} aria-label="Mark all read"
+            className="flex min-h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-xs font-semibold text-purple-300 hover:text-white">
+            <CheckCheck size={18} aria-hidden="true" />
+            <span className="hidden sm:inline">Mark all read</span>
+          </button>
+        </header>
 
         {/* Filter Tabs */}
-        <div className="px-4 py-2 border-b border-white/5 flex gap-2 bg-zinc-950/40 text-xs">
+        <div className="shrink-0 px-3 py-2 border-b border-white/5 flex flex-wrap gap-2 bg-zinc-950/40 text-xs">
           <button
             onClick={() => setFilter('all')}
             className={`px-3 py-1 rounded-lg font-bold transition-all ${
@@ -77,7 +74,7 @@ export default function NotificationsModal({ isOpen, onClose }: NotificationsMod
         </div>
 
         {/* List */}
-        <div className="p-4 overflow-y-auto space-y-2.5">
+        <div className="min-h-0 p-4 overflow-y-auto overscroll-contain space-y-2.5">
           {filtered.length === 0 ? (
             <div className="py-12 text-center text-zinc-500 text-xs">
               No notifications in this tab.
@@ -151,6 +148,6 @@ export default function NotificationsModal({ isOpen, onClose }: NotificationsMod
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

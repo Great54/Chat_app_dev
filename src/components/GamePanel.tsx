@@ -1,3 +1,5 @@
+import {accountServerConfigured, serverRequest} from '../utils/accountApi';
+import {createId} from '../utils/createId';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Coins, Dices, Trophy, X } from 'lucide-react';
 import confetti from 'canvas-confetti';
@@ -10,13 +12,14 @@ import { playMessageSound, playWinSound } from '../utils/sound';
 
 export type ArenaGame = 'higher_card' | 'dice_roll';
 export type ArenaOutcome = 'player' | 'guest' | 'draw';
-type Phase = 'lobby' | 'countdown' | 'ready' | 'player' | 'handoff' | 'guest' | 'reveal' | 'result';
+type Phase = 'waiting' | 'lobby' | 'countdown' | 'ready' | 'player' | 'handoff' | 'guest' | 'reveal' | 'result';
 
 interface GamePanelProps {
   initialGame: ArenaGame;
   onClose: () => void;
   friendOpponent?: DuelPlayer | null;
   fixedEntry?: number;
+  tableCode?: string;
   tournamentTitle?: string;
   onTournamentResult?: (outcome: ArenaOutcome, first: number, second: number) => void;
 }
@@ -45,7 +48,7 @@ function score(game: ArenaGame, choice: number[]) {
   return game === 'higher_card' ? (choice[0] % 13) + 2 : choice.reduce((total, value) => total + value, 0);
 }
 
-export default function GamePanel({ initialGame, onClose, friendOpponent, fixedEntry, tournamentTitle, onTournamentResult }: GamePanelProps) {
+export default function GamePanel({ initialGame, onClose, friendOpponent, fixedEntry, tableCode, tournamentTitle, onTournamentResult }: GamePanelProps) {
   const { user, addCoins } = useAuth();
   const [game, setGame] = useState(initialGame);
   const [phase, setPhase] = useState<Phase>('lobby');
@@ -53,7 +56,14 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
   const [entry, setEntry] = useState(fixedEntry ?? 0);
   const [entryLocked, setEntryLocked] = useState(fixedEntry !== undefined);
   const [guestSeat, setGuestSeat] = useState(2);
-  const [guestCoins, setGuestCoins] = useState(Math.max(100, fixedEntry ?? 0));
+  const [matched,setMatched] = useState('');
+  const ticket = useRef('');
+  const paired = Boolean(tableCode || entry);
+  useEffect(()=>()=> {
+    const id=ticket.current;
+    ticket.current='';
+    if(id) void serverRequest('duels/'+id,undefined,undefined,'DELETE').catch(()=>{});
+  },[]);
   const [cards, setCards] = useState<number[]>([]);
   const [first, setFirst] = useState<number[]>([]);
   const [second, setSecond] = useState<number[]>([]);
@@ -63,7 +73,7 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
   const nextReaction = useRef(0);
   const [reaction, setReaction] = useState<{ id: number; emoji: string; sender: DuelPlayer }>();
   const description = GAMES[game];
-  const guest = (guestSeat === 2 && friendOpponent?.name) || `Player ${guestSeat}`;
+  const guest = matched || (guestSeat === 2 && friendOpponent?.name) || (paired ? "Opponent" : "Guest");
   const player = { name: user.displayName, photoUrl: user.photoUrl };
   const opponent = { name: guest, photoUrl: guestSeat === 2 ? friendOpponent?.photoUrl : undefined };
   const firstScore = first.length ? score(game, first) : 0;
@@ -76,49 +86,55 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
       setError('You don’t have enough coins for this round.');
       return;
     }
-    if (!tournamentTitle && entry > guestCoins) {
-      setError(`${guest} doesn’t have enough demo coins for this entry.`);
-      setPhase('lobby');
-      return;
-    }
+    setMatched('');
     setError('');
     setCount(3);
     setFirst([]);
     setSecond([]);
     setReward(0);
-    setCards(game === 'higher_card' ? dealCards() : []);
+    setCards(game === 'higher_card' ? (accountServerConfigured ? Array.from({length:26},(_,i)=>i) : dealCards()) : []);
     settled.current = false;
     playMessageSound();
     setPhase('countdown');
   }
 
-  const reveal = useCallback((playerChoice: number[], guestChoice: number[]) => {
+  const reveal = useCallback(async (playerChoice: number[], guestChoice: number[]) => {
     if (settled.current) return;
-    const playerPoints = score(game, playerChoice);
-    const opponentPoints = score(game, guestChoice);
-    const stake = entry;
-    const won = playerPoints > opponentPoints;
-    const draw = playerPoints === opponentPoints;
-    const pot = stake + stake;
-    const playerPayout = draw ? stake : won ? (pot || 5) : 0;
-    const guestPayout = draw ? stake : won ? 0 : pot;
-
-    if (!tournamentTitle) {
-      if (stake && !addCoins(-stake, description.name, 'game_bet')) {
-        setError('You don’t have enough coins to finish this round.');
+    settled.current=true;
+    if(accountServerConfigured){
+      const id=createId();
+      ticket.current=id;
+      setPhase('waiting');
+      try{
+        while(ticket.current===id){
+          const result=await serverRequest<{waiting?:boolean; first:number[];second:number[];delta:number;opponent:string}>('duels',{
+            requestId:id,game,entry,code:tableCode||'',choice:playerChoice[0]??0,
+            guestChoice:paired?undefined:(guestChoice[0]??0)%13
+          });
+          if(ticket.current!==id)return;
+          if(result.waiting){
+            await new Promise(resolve=>window.setTimeout(resolve,1800));
+            continue;
+          }
+          ticket.current='';
+          setMatched(result.opponent);
+          setReward(result.delta===0?entry:entry*2);
+          if(result.delta)addCoins(result.delta,description.name,result.delta>0?'game_win':'game_bet');
+          setFirst(result.first);setSecond(result.second);
+          setPhase('reveal');
+          return;
+        }
+      }catch(err){
+        if(ticket.current!==id)return;
+        ticket.current='';
+        void serverRequest('duels/'+id,undefined,undefined,'DELETE').catch(()=>{});
+        setError(err instanceof Error?err.message:'Check your game history.');
         setPhase('lobby');
-        return;
       }
-      if (playerPayout) addCoins(playerPayout, `${description.name} ${draw ? 'entry returned' : 'payout'}`, draw ? 'game_refund' : 'game_win');
-      setGuestCoins((coins) => coins - stake + guestPayout);
-      setReward(won || draw ? playerPayout : guestPayout);
+      return;
     }
-
-    settled.current = true;
-    setFirst(playerChoice);
-    setSecond(guestChoice);
-    setPhase('reveal');
-  }, [addCoins, description, entry, game, tournamentTitle]);
+    setFirst(playerChoice);setSecond(guestChoice);setPhase('reveal');
+  }, [addCoins,description,entry,game,paired,tableCode]);
 
   useEffect(() => {
     if (phase === 'countdown') {
@@ -132,7 +148,7 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
       const delay = phase === 'ready' ? 750 : game === 'dice_roll' ? DICE_ROLL_MS : 1200;
       const timer = window.setTimeout(() => {
         if (phase === 'ready') {
-          if (game === 'dice_roll') reveal(rollDice(), rollDice());
+          if (game === 'dice_roll') accountServerConfigured ? reveal([],[]) : reveal(rollDice(), rollDice());
           else setPhase('player');
           return;
         }
@@ -149,6 +165,7 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
   function lockChoice(card: number) {
     if (phase !== 'player' && phase !== 'guest') return;
     const choice = [card];
+    if (paired) { void reveal(choice,[]); return; }
     if (phase === 'player') {
       setFirst(choice);
       setPhase('handoff');
@@ -163,11 +180,11 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
   function configureNextRound(newOpponent: boolean) {
     if (newOpponent) {
       setGuestSeat((seat) => seat + 1);
-      setGuestCoins(100);
+
     }
     setReaction(undefined);
-    setEntry(0);
-    setEntryLocked(false);
+    setEntry(fixedEntry??0);
+    setEntryLocked(fixedEntry!==undefined);
     setError('');
     setPhase('lobby');
   }
@@ -192,7 +209,7 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
         {!tournamentTitle && (
           <nav aria-label="Arena games" className="grid grid-cols-2 gap-2 border-b border-white/10 p-3">
             {(Object.keys(GAMES) as ArenaGame[]).map((id) => (
-              <button type="button" key={id} aria-pressed={game === id} disabled={!reusable}
+              <button type="button" key={id} aria-pressed={game === id} disabled={!reusable||Boolean(tableCode)}
                 onClick={() => { setGame(id); setError(''); setPhase('lobby'); }}
                 className={`rounded-xl px-2 py-2 text-xs font-bold disabled:opacity-60 ${id === game ? 'bg-violet-600 text-white' : 'bg-white/5 text-violet-200'}`}>
                 {GAMES[id].label}
@@ -224,19 +241,20 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
                   <span className="text-2xl">{reaction.emoji}</span>
                 </div>
               )}
+              {phase==='waiting' && <p role="status">{paired?'Waiting for the other player…':'Saving your round…'}</p>}
               {phase === 'lobby' && (
                 <div className="space-y-3">
                   <div aria-hidden="true" className="text-5xl">{description.icon}</div>
                   <p className="text-sm text-violet-100">{description.rule}</p>
-                  <p className="text-xs text-violet-200">{game === 'dice_roll' ? 'Watch each die land in the spotlight. Both totals appear after the last roll.' : 'Pass the device after each turn. Choices stay hidden until both are locked.'}</p>
+                  <p className="text-xs text-violet-200">{game === 'dice_roll' ? 'Watch each die land in the spotlight. Both totals appear after the last roll.' : paired?'Choose a card on your own device.':'Pass the device after each turn.'}</p>
                   {!tournamentTitle && <fieldset className="flex flex-wrap justify-center gap-2">
                     <legend className="mb-2 text-xs font-semibold text-violet-200">Coin entry per player</legend>
-                    {(entryLocked ? [entry] : ENTRY_OPTIONS).map((amount) => <button type="button" key={amount} disabled={entryLocked} aria-pressed={entry === amount} onClick={() => setEntry(amount)}
+                    {(entryLocked ? [entry] : accountServerConfigured ? ENTRY_OPTIONS : [0]).map((amount) => <button type="button" key={amount} disabled={entryLocked} aria-pressed={entry === amount} onClick={() => setEntry(amount)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-bold ${entry === amount ? 'bg-amber-200 text-amber-950' : 'bg-white/10 text-white'}`}>{amount ? `Play with ${amount} coins` : 'Play free'}</button>)}
                     <p className="basis-full text-xs text-violet-100">
                       {entry ? `${entry} + ${entry} = ${entry + entry} coins to the winner` : 'No entry fee'}
                     </p>
-                    <p className="basis-full text-xs text-violet-200">{guest} has {guestCoins} demo coins at this table.</p>
+                    <p className="basis-full text-xs text-violet-200">{paired?'Both players must start. Fees settle only when both choices are in.':'Free shared-device practice'}</p>
                   </fieldset>}
                 </div>
               )}
@@ -295,11 +313,11 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
               <div className="grid gap-2 sm:grid-cols-2">
                 <button type="button" onClick={() => configureNextRound(false)}
                   className="rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-700 px-4 py-3 text-sm font-black text-white hover:brightness-110">
-                  Play again with {guest}
+                  {tableCode?'Play again at this table':'Play again'}
                 </button>
-                <button type="button" onClick={() => configureNextRound(true)}
+                <button type="button" onClick={() => tableCode ? handleClose() : configureNextRound(true)}
                   className="rounded-xl border border-violet-300/40 bg-violet-300/10 px-4 py-3 text-sm font-black text-violet-100 hover:bg-violet-300/20">
-                  New game
+                  {tableCode?"Leave table":"New game"}
                 </button>
               </div>
             ) : reusable && (
@@ -309,7 +327,7 @@ export default function GamePanel({ initialGame, onClose, friendOpponent, fixedE
               </button>
             )}
           </div>
-          {game === 'higher_card' && <DuelChat key={guestSeat} player={player} opponent={opponent}
+          {game === 'higher_card' && !paired && <DuelChat key={guestSeat} player={player} opponent={opponent}
             onReaction={(emoji, sender) => setReaction({ id: nextReaction.current++, emoji, sender })} />}
         </div>
       </section>

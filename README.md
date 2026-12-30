@@ -33,7 +33,7 @@ npm run build
 
 ## Run the backend
 
-Use Python 3.12 and a running MongoDB instance. Run the following from the
+Use Python 3.12 and a MongoDB replica set (or Atlas) for game transactions. Run the following from the
 repository root.
 
 ```sh
@@ -41,7 +41,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r backend/requirements-render.txt
 cd backend
-MONGO_URL=mongodb://127.0.0.1:27017 DB_NAME=genc_vibez \
+MONGO_URL="mongodb://127.0.0.1:27017/?replicaSet=rs0" DB_NAME=genc_vibez \
   uvicorn server:app --host 127.0.0.1 --port 8001 --workers 1
 ```
 
@@ -56,9 +56,17 @@ API reference at `/docs`.
 2. Set `MONGO_URL` to the MongoDB Atlas connection string and add every CIDR
    shown in the Render service’s **Connect → Outbound** tab to the Atlas
    project’s IP Access List.
-3. Deploy and open `<service-origin>/api/health`. A ready backend returns
-   `{"status":"ok"}`.
+3. Set `RESEND_API_KEY` and `SENDER_EMAIL` in the API service's environment.
+   Use a sender on a domain verified by Resend. Keep the existing private
+   `SECRET_KEY` stable. Never put these settings in the Vite build.
+4. Deploy and open `<service-origin>/api/health`. A ready backend returns
+   `status: ok` when MongoDB responds and both mail settings are present.
+   A missing mail setting returns HTTP 200 with `status: degraded`. Monitor
+   the JSON status. The mail flags indicate configuration, not delivery.
+   A database outage returns HTTP 503.
 
+Keep exactly one instance and one worker. The app rejects multi-worker
+CLI and environment settings. Independent replicas cannot detect each other.
 The Blueprint uses one worker. Matchmaking runs in that worker, and active
 Nightfall matches are checkpointed in MongoDB every two seconds. A restart
 can interrupt connections and lose up to a checkpoint’s worth of progress
@@ -112,6 +120,25 @@ Android `versionCode` for each update. Keep the upload key outside Git.
 - The app presents memberships as **Coming soon**. Payment routes remain in
   the backend for separate integration work.
 
+## Game database
+
+Build the signed-in app with `VITE_AUTH_API_URL` set to your HTTPS backend origin.
+Offline preview practice has no account or wallet and is excluded from history.
+Gaming → My game history reads the signed-in account’s last 30 results from
+`GET /api/game-history`. Results come from `game_results`, `game_sessions` and
+`tournaments`. The backend creates indexes on startup. No manual import is required.
+Past rounds played entirely on a device cannot be reconstructed.
+
+Card and dice seats expire when polling stops. A paid duel requires two accounts.
+Canyon GP holds paid entries in `canyon_pools` until settlement and refunds
+interrupted pools on restart. Keep exactly one API worker and one instance.
+Nightfall uses checkpoints during play. Both live simulations still run in memory.
+
+To verify locally, run an isolated MongoDB instance on localhost port 27918 with
+replica set name `gameTest`, initiate that replica set, then run
+`python backend/tests/check_game_database.py` with the test dependencies.
+The script creates and removes its own randomly named database.
+
 ## Verification
 
 The local socket tests exercised 10, 20, and 40 concurrent Nightfall clients.
@@ -120,3 +147,28 @@ For integration tests that use seeded accounts, supply
 `GENC_TEST_ALICE_EMAIL`, `GENC_TEST_ALICE_PASSWORD`, `GENC_TEST_BOB_EMAIL`,
 and `GENC_TEST_BOB_PASSWORD` through the test environment. Point tests at a
 dedicated test backend and database.
+
+
+### Account sync
+
+Deploy the API before updating clients. Configured accounts import matching
+local history on sign-in. Legacy messages, gifts and board snapshots stay
+private to the importing account. New posts are shared and new messages and
+gifts are delivered to the other participant. Local preview stays offline.
+Legacy copies are accepted only for catalog items within their remaining
+24-hour lifetime. Imported inventory never grants arena admission.
+
+Run the isolated API and Nightfall checks from the repository root with
+`python -m pip install -r backend/requirements-test.txt` and
+`python -m pytest backend/tests/test_account_sync.py backend/tests/test_nightfall_practice.py`.
+
+### Presence and recovery
+
+The room roster uses authenticated room sockets. Online rankings, friends
+and shared-device table invitations use authenticated notification sockets.
+A table expires after 30 minutes and the same host can replace it. Invitations
+do not synchronize card or dice turns between devices.
+
+Recovery accepts either username or email and always sends to the stored
+account address. Include the username for a shared mailbox. Local preview
+has no email service. Test delivery with a dedicated account after deployment.

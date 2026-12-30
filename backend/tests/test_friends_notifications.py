@@ -16,7 +16,9 @@ API = f"{BASE_URL}/api"
 ALICE = {"email": os.getenv("GENC_TEST_ALICE_EMAIL"), "password": os.getenv("GENC_TEST_ALICE_PASSWORD")}
 BOB = {"email": os.getenv("GENC_TEST_BOB_EMAIL"), "password": os.getenv("GENC_TEST_BOB_PASSWORD")}
 if not all((*ALICE.values(), *BOB.values())):
-    pytest.skip("Set the test account email and password environment variables.", allow_module_level=True)
+    missing = [f"GENC_TEST_{name}_{field}" for name in ("ALICE", "BOB")
+               for field in ("EMAIL", "PASSWORD") if not os.getenv(f"GENC_TEST_{name}_{field}")]
+    pytest.fail("Missing seeded account settings: " + ", ".join(missing), pytrace=False)
 
 
 

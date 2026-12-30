@@ -36,7 +36,9 @@ DB_NAME = os.environ.get("DB_NAME")
 ALICE = {"email": os.getenv("GENC_TEST_ALICE_EMAIL"), "password": os.getenv("GENC_TEST_ALICE_PASSWORD")}
 BOB = {"email": os.getenv("GENC_TEST_BOB_EMAIL"), "password": os.getenv("GENC_TEST_BOB_PASSWORD")}
 if not all((*ALICE.values(), *BOB.values())):
-    pytest.skip("Set the test account email and password environment variables.", allow_module_level=True)
+    missing = [f"GENC_TEST_{name}_{field}" for name in ("ALICE", "BOB")
+               for field in ("EMAIL", "PASSWORD") if not os.getenv(f"GENC_TEST_{name}_{field}")]
+    pytest.fail("Missing seeded account settings: " + ", ".join(missing), pytrace=False)
 
 
 # Extra test users for the "game full" scenario (6 player cap + 1 over)

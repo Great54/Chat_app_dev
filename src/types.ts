@@ -10,7 +10,6 @@ export interface User {
   displayName: string;
   photoUrl: string;
   coverUrl?: string;
-  welcomeTourPending?: boolean;
   bio: string;
   coins: number;
   collection?: Collection;
@@ -28,6 +27,9 @@ export interface User {
 }
 
 export interface Room {
+  flag?: string;
+  landmark?: string;
+  roomBackground?: string;
   id: string;
   roomName: string;
   roomCategory: string;

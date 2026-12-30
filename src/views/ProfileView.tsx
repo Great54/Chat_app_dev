@@ -1,3 +1,6 @@
+import {useResumeChoice} from '../utils/resume';
+import { useLiveList } from '../utils/liveList';
+import { serverRequest } from '../utils/accountApi';
 import AccountSafety from '../components/AccountSafety';
 import ProfileCollection from '../components/ProfileCollection';
 import { EMPTY_COLLECTION } from '../utils/mysteryShop';
@@ -73,12 +76,10 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
   const [bioInput, setBioInput] = useState(user.bio);
   const [vipModalOpen, setVipModalOpen] = useState(false);
   const [changeAvatarOpen, setChangeAvatarOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'posts' | 'friends' | 'charms' | 'items' | 'transactions' | 'blocked'>(
-    openCompanions ? 'charms' : 'posts'
-  );
+  const [activeTab, setActiveTab] = useResumeChoice('profile',['posts','friends','charms','items','transactions','blocked'] as const,'posts',openCompanions?'charms':undefined);
 
   useEffect(() => {
-    if (openCompanions) profileTabs.current?.scrollIntoView({ block: 'start' });
+    if (openCompanions || activeTab!=='posts') profileTabs.current?.scrollIntoView({ block: 'center' });
   }, [openCompanions]);
 
   // Friends & DM state inside profile
@@ -92,10 +93,20 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
     ),
   );
 
-  const handleAddFriend = (e: React.FormEvent) => {
+  const {rows: pending} = useLiveList<{requestId:string;displayName:string}>(activeTab==='friends' ? 'friends/pending' : '');
+  const [handled,setHandled] = useState<string[]>([]);
+  async function respond(id:string,action:'accept'|'reject') {
+    try {
+      await serverRequest('friends/'+action+'/'+id,{});
+      setHandled(prev=>[...prev,id]);
+    } catch { window.alert('Could not update friend request.'); }
+  }
+
+  const handleAddFriend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newFriendName.trim()) return;
-    addFriend(newFriendName.trim());
+    if (!await addFriend(newFriendName.trim())) return;
+    window.alert('Friend request sent.');
     setNewFriendName('');
   };
 
@@ -202,7 +213,7 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
               <span>Change Photo</span>
             </button>
             <button
-              onClick={() => setEditing(!editing)}
+              data-guide="edit" onClick={() => setEditing(!editing)}
               className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 hover:border-purple-500/40 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors"
             >
               <Edit3 className="w-3.5 h-3.5 text-purple-400" />
@@ -300,7 +311,7 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
       {/* Navigation Tabs for Profile Content */}
       <div ref={profileTabs} className="flex items-center gap-2 border-b border-slate-200 pb-3 overflow-x-auto scroll-mt-20">
         <button
-          onClick={() => setActiveTab('posts')}
+          data-guide="posts" onClick={() => setActiveTab('posts')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
             activeTab === 'posts'
               ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
@@ -315,7 +326,7 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
         </button>
 
         <button
-          onClick={() => setActiveTab('friends')}
+          data-guide="friends" onClick={() => setActiveTab('friends')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
             activeTab === 'friends'
               ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
@@ -329,20 +340,20 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
           </span>
         </button>
 
-        <button type="button" aria-pressed={activeTab === 'blocked'} onClick={() => setActiveTab('blocked')}
+        <button type="button" aria-pressed={activeTab === 'blocked'} data-guide="blocked" onClick={() => setActiveTab('blocked')}
           className="shrink-0 rounded-xl border border-slate-200 bg-slate-100 px-4 py-2 text-xs font-bold text-slate-700 aria-pressed:bg-violet-700 aria-pressed:text-white">
           Blocked
         </button>
 
         {([{ id: 'charms', label: 'Companions', Icon: Gem }, { id: 'items', label: 'Items', Icon: Package }] as const).map(({ id, label, Icon }) => (
-          <button key={id} type="button" aria-pressed={activeTab === id} onClick={() => setActiveTab(id)}
+          <button key={id} data-guide={id} type="button" aria-pressed={activeTab === id} onClick={() => setActiveTab(id)}
             className={`flex shrink-0 items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition-colors ${activeTab === id ? 'bg-purple-600 text-white' : 'border border-slate-200 bg-slate-100 text-slate-700 hover:bg-violet-50'}`}>
             <Icon aria-hidden="true" className="h-4 w-4" /> {label}
           </button>
         ))}
 
         <button
-          onClick={() => setActiveTab('transactions')}
+          data-guide="transactions" onClick={() => setActiveTab('transactions')}
           className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 shrink-0 ${
             activeTab === 'transactions'
               ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
@@ -391,7 +402,7 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
               <div>
                 <h3 className="font-extrabold text-sm sm:text-base text-slate-900 flex items-center gap-2">
                   <Users className="w-4 h-4 text-purple-400" />
-                  <span>My Friends & Social Circle ({friends.length})</span>
+                  <span>Online friends ({friends.length})</span>
                 </h3>
                 <p className="text-xs text-slate-600">
                   Direct message and see who is online across rooms
@@ -431,12 +442,17 @@ export default function ProfileView({ onOpenDm, onOpenShop, openCompanions }: Pr
             </div>
           </div>
 
+          {pending.filter(r=>!handled.includes(r.requestId)).map(r=><div className="flex items-center gap-3 p-3 text-sm" key={r.requestId}>
+            <span className="flex-1">{r.displayName} sent a friend request</span>
+            <button type="button" onClick={()=>respond(r.requestId,'accept')}>Accept</button>
+            <button type="button" onClick={()=>respond(r.requestId,'reject')}>Decline</button>
+          </div>)}
           {/* Friends List Grid */}
           {filteredFriends.length === 0 ? (
             <div className="py-12 text-center rounded-2xl bg-slate-50 p-6 space-y-2">
               <Users className="w-8 h-8 text-zinc-600 mx-auto" />
               <h4 className="font-bold text-sm text-slate-700">
-                {friendSearchQuery ? 'No friends match your search' : 'No friends in your list yet'}
+                {friendSearchQuery ? 'No friends match your search' : 'No friends online right now'}
               </h4>
               <p className="text-xs text-slate-600 max-w-xs mx-auto">
                 Add friends using their username or tap any member avatar in rooms to connect!

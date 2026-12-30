@@ -1,7 +1,7 @@
 {
   "name": "genc-vibez",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -28,6 +28,7 @@
     "three": "^0.187.0"
   },
   "devDependencies": {
+    "meshoptimizer": "1.1.1",
     "@capacitor/cli": "^8.7.1",
     "@tailwindcss/vite": "^4.0.9",
     "@types/canvas-confetti": "^1.9.0",

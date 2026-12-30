@@ -42,9 +42,16 @@ export default function AuthView() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [slowSignup, setSlowSignup] = useState(false);
+  React.useEffect(() => {
+    if (!loading || mode !== 'signup') return;
+    const timer = window.setTimeout(() => setSlowSignup(true), 6000);
+    return () => { window.clearTimeout(timer); setSlowSignup(false); };
+  }, [loading, mode]);
 
   async function handleCredentials(event: React.FormEvent) {
     event.preventDefault();
+    if (loading) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
@@ -60,16 +67,18 @@ export default function AuthView() {
     setErrorMsg(null);
     setSuccessMsg(null);
     setLoading(true);
-    const email = forgotInput.trim().toLowerCase();
-    const username = forgotUsername.trim();
+    const email = forgotInput.trim().toLowerCase() || undefined;
+    const username = forgotUsername.trim() || undefined;
     try {
+      if (!accountServerConfigured) throw new Error('Email recovery requires the account server. This build is in local preview mode.');
+      if (!email && !username) throw new Error('Enter your username or email.');
       if (!codeSent) {
         await accountRequest('forgot-password', { email, username });
         setCodeSent(true);
         setSuccessMsg('If your account exists, check your email for a six-digit code.');
       } else {
         await accountRequest('reset-password', { email, username, token: resetCode.trim(), new_password: newPasswordInput });
-        setUserIdOrEmail(username);
+        setUserIdOrEmail(username ?? email ?? '');
         setLoginPassword('');
         setResetCode('');
         setNewPasswordInput('');
@@ -83,12 +92,6 @@ export default function AuthView() {
       setLoading(false);
     }
   }
-
-  const fillDemoAccount = () => {
-    setUserIdOrEmail('alex');
-    setLoginPassword('password123');
-    setErrorMsg(null);
-  };
 
   return (
     <div className="auth-screen min-h-dvh text-slate-800 flex flex-col justify-center items-center px-4 py-6 sm:py-10">
@@ -121,7 +124,7 @@ export default function AuthView() {
             {mode !== 'forgot' && (
               <div className="flex p-1 bg-violet-100 rounded-xl mb-5">
                 <button
-                  type="button"
+                  type="button" disabled={loading}
                   onClick={() => {
                     setMode('login');
                     setErrorMsg(null);
@@ -137,7 +140,7 @@ export default function AuthView() {
                   <span>Log In</span>
                 </button>
                 <button
-                  type="button"
+                  type="button" disabled={loading}
                   onClick={() => {
                     setMode('signup');
                     setErrorMsg(null);
@@ -154,6 +157,7 @@ export default function AuthView() {
               </div>
             )}
 
+            {!accountServerConfigured && <p className="mb-3 text-xs text-slate-600">Account server disconnected. Live features and email recovery are unavailable.</p>}
             {/* Error & Success Feedback Alerts */}
             {errorMsg && (
               <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-center gap-2">
@@ -179,7 +183,7 @@ export default function AuthView() {
                     <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                     <input
                       type="text"
-                      placeholder="e.g. alex or cosmic_wanderer"
+                      placeholder="Username or email"
                       value={userIdOrEmail}
                       onChange={(e) => setUserIdOrEmail(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#FAF6F0] focus:bg-white border border-[#E3DACD] text-slate-900 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-3 focus:ring-teal-500/10 transition-all"
@@ -237,14 +241,6 @@ export default function AuthView() {
                     <span className="font-medium">Remember me</span>
                   </label>
 
-                  {!accountServerConfigured && (                  <button
-                    type="button"
-                    onClick={fillDemoAccount}
-                    className="text-xs text-teal-700 hover:text-teal-900 font-bold underline"
-                  >
-                    Quick Demo (alex)
-                  </button>
-                  )}
                 </div>
 
                 {/* Prominent Teal / Coral CTA Button */}
@@ -256,6 +252,13 @@ export default function AuthView() {
                   <span>{loading ? 'Logging in...' : 'Sign In to GenC Vibez'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
+                <p className="flex items-center justify-center gap-2 text-sm text-slate-700">
+                  New to GenC Vibez?
+                  <button type="button" disabled={loading} className="inline-flex min-h-11 items-center gap-1 font-extrabold text-violet-800 underline underline-offset-4"
+                    onClick={() => {setMode('signup');setErrorMsg(null);setSuccessMsg(null)}}>
+                    Sign up <ArrowRight aria-hidden="true" size={16}/>
+                  </button>
+                </p>
               </form>
             )}
 
@@ -327,7 +330,7 @@ export default function AuthView() {
                   disabled={loading}
                   className="w-full py-2.5 sm:py-3 rounded-xl auth-raised-button hover:brightness-105 active:scale-[0.99] text-white font-extrabold text-xs sm:text-sm tracking-wide transition-all shadow-md shadow-coral-500/20 flex items-center justify-center gap-2 disabled:opacity-50 mt-2"
                 >
-                  <span>{loading ? 'Creating Account...' : 'Complete Sign Up'}</span>
+                  <span role="status">{slowSignup && loading ? 'Still connecting… Please wait.' : loading ? 'Creating Account...' : 'Complete Sign Up'}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </form>
@@ -345,7 +348,7 @@ export default function AuthView() {
                       Reset Password
                     </h2>
                     <p className="text-[11px] text-slate-500">
-                      {codeSent ? 'Enter the code from your email.' : 'Request a code at your account email.'}
+                      {codeSent ? 'Enter the code from your email.' : 'Enter your username or email. For a shared email, include your username.'}
                     </p>
                   </div>
                 </div>
@@ -353,7 +356,7 @@ export default function AuthView() {
                 <label className="block text-xs font-bold text-slate-700">
                   Username
                   <input value={forgotUsername} onChange={event => setForgotUsername(event.target.value)}
-                    autoComplete="username" readOnly={codeSent} required
+                    autoComplete="username" readOnly={codeSent} required={!forgotInput.trim()}
                     className="mt-1 block w-full rounded-xl border border-[#E3DACD] bg-[#FAF6F0] px-3 py-2.5" />
                 </label>
                 <div>
@@ -369,7 +372,7 @@ export default function AuthView() {
                       value={forgotInput}
                       onChange={(e) => setForgotInput(e.target.value)}
                       className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-[#FAF6F0] focus:bg-white border border-[#E3DACD] text-slate-900 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-3 focus:ring-teal-500/10 transition-all"
-                      required
+                      required={!forgotUsername.trim()}
                     />
                   </div>
                 </div>

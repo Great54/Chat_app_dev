@@ -9,6 +9,7 @@ import math
 import random
 import time
 from uuid import uuid4
+from datetime import datetime
 from functools import lru_cache
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -669,7 +670,9 @@ class Match:
 
 
 class ShelterRun:
-    def __init__(self, checkpoint_store=None):
+    def __init__(self, checkpoint_store=None, results=None):
+        self.results = results
+        self.pending_results = {}
         self.checkpoint_store = checkpoint_store
         self.saved_active_matches = False
         self.matches: list[Match] = []
@@ -687,7 +690,20 @@ class ShelterRun:
             if self.matches:
                 self.task = asyncio.create_task(self.clock())
 
+    def record_finish(self, match):
+        if self.results is None or getattr(match, "_recorded", False):
+            return
+        match._recorded = True
+        self.pending_results[match.id] = dict(
+            game="Nightfall practice" if match.practice else "Nightfall Arena",
+            completedAt=datetime.utcnow(), rounds=match.round,
+            players=[dict(uid=uid, outcome="Survived" if p.alive else "Eliminated", delta=0)
+                     for uid,p in match.players.items() if not uid.startswith("bot-")])
+
     async def checkpoint(self, now):
+        for mid, row in list(self.pending_results.items()):
+            await self.results.update_one({"_id": "nightfall-"+mid}, {"$setOnInsert": row}, upsert=True)
+            self.pending_results.pop(mid, None)
         if self.checkpoint_store is None:
             return
         payload = [match.checkpoint(now) for match in self.matches if match.phase != "finished"]
@@ -718,6 +734,8 @@ class ShelterRun:
                     match.players.clear()
                     continue
                 match.tick(now)
+                if match.phase == "finished":
+                    self.record_finish(match)
             self.matches = [m for m in self.matches if m.players and (not m.finished or now - m.finished < 120)]
             await asyncio.sleep(TICK)
 

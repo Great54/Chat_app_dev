@@ -1,3 +1,5 @@
+import { usePublicEquipment } from '../utils/accountData';
+import { accountServerConfigured } from '../utils/accountApi';
 import { serverRequest } from '../utils/accountApi';
 import React, { useEffect, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
@@ -16,13 +18,15 @@ interface ProfilePopupModalProps {
 }
 
 export default function ProfilePopupModal({ isOpen, onClose, targetUser, onOpenDm }: ProfilePopupModalProps) {
-  const { user, friends, addFriend, removeFriend, likeUserProfile, getProfileStats, blockProfile, isInteractionBlocked } = useAuth();
+  const { user, friends, addFriend, removeFriend, likeUserProfile, getProfileStats, refreshStats, blockProfile, isInteractionBlocked } = useAuth();
   const [detailsUserId, setDetailsUserId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const [, refreshInventory] = useState(0);
+  useEffect(()=>{if (isOpen && targetUser?.id) void refreshStats(targetUser.id)},[isOpen,targetUser?.id,refreshStats]);
   const isSelf = targetUser?.id === user.id;
-  const savedProfile = !isOpen || !targetUser ? undefined : isSelf ? user : loadLocalProfile(targetUser.id);
+  const equipment = usePublicEquipment(isOpen && targetUser && !isSelf ? [targetUser.id] : []);
+  const savedProfile = !isOpen || !targetUser ? undefined : isSelf ? user : accountServerConfigured ? { ...targetUser, collection: equipment[targetUser.id] } : loadLocalProfile(targetUser.id);
   const nextExpiry = Math.min(...(savedProfile?.collection?.inlays.map(copy => copy.expiresAt) ?? []));
 
   useEffect(() => {
@@ -42,18 +46,16 @@ export default function ProfilePopupModal({ isOpen, onClose, targetUser, onOpenD
   const isFriend = friends.some((f) => f.id === targetUser.id);
 
   const handleLikeProfile = () => {
-    likeUserProfile(targetUser.id, targetUser.displayName);
-    setFeedback(`You liked ${targetUser.displayName}'s profile! ❤️`);
-    setTimeout(() => setFeedback(null), 2500);
+    likeUserProfile(targetUser.id);
   };
 
-  const handleFriendAction = () => {
+  const handleFriendAction = async () => {
     if (isFriend) {
-      removeFriend(targetUser.id);
+      if (!await removeFriend(targetUser.id)) return;
       setFeedback('Removed from friends');
     } else {
-      if (!addFriend(targetUser.displayName, targetUser.id)) return;
-      setFeedback('Friend added!');
+      if (!await addFriend(targetUser.displayName, targetUser.id)) return;
+      setFeedback('Friend request sent.');
     }
     setTimeout(() => setFeedback(null), 2000);
   };

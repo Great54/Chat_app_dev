@@ -1,10 +1,12 @@
+import { importDeviceData } from '../utils/accountData';
+import type { Collection } from '../utils/mysteryShop';
 import { openAccountChest } from '../utils/arenaInventory';
 import { watchNotifications } from '../utils/liveNotifications';
-import { accountRequest, accountServerConfigured, accountToken, serverRequest } from '../utils/accountApi';
+import { accountRequest, localPreview, accountServerConfigured, accountToken, serverRequest } from '../utils/accountApi';
 import { createId } from '../utils/createId';
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { User, VipTier, Friend, Notification, CoinTransaction, Post, PostComment } from '../types';
-import { INITIAL_USER, INITIAL_FRIENDS, INITIAL_NOTIFICATIONS, INITIAL_ROOMS, INITIAL_POSTS } from '../utils/storage';
+import { INITIAL_USER, INITIAL_ROOMS } from '../utils/storage';
 import { playNotificationSound, setSoundsEnabled, areSoundsEnabled, playWinSound, playMessageSound } from '../utils/sound';
 import { CHARMS, EMPTY_COLLECTION, INLAYS, MYSTERY_BOXES, expireCollection, openMysteryBox, type ScratchPack, type CharmId, type InlayId } from '../utils/mysteryShop';
 import { applyCharmGifts, CHARM_GIFT_KEY, loadCharmGifts, validateCharmGift, type CharmItemGift } from '../utils/charmItemGifts';
@@ -13,12 +15,19 @@ import { loadLocalProfile, readLocalUser, saveLocalProfile } from '../utils/loca
 import { localSpinDay, SPIN_PRIZES, spinsRemaining } from '../utils/dailySpin';
 import confetti from 'canvas-confetti';
 
+function cleanPosts(posts:Post[]) {
+  return posts.filter(p=>!/^post-[123]$/.test(p.id) && !/^user-[a-z]/.test(p.authorId))
+    .map(p=>({...p,comments:p.comments.filter(c=>!c.id.startsWith('bot-c-') && !/^user-[a-z]/.test(c.authorId))}));
+}
+
 const NOTIFICATION_MAX_AGE_MS = 8 * 24 * 60 * 60 * 1000;
 const NOTIFICATION_LIMIT = 80;
 const LEGACY_TIME_UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 };
 
 function retainNotifications(notifications: Notification[], now = Date.now()): Notification[] {
   return notifications
+    .filter(n => !/^(n-like-[12]|n-friend-1|n1|n3|fn-\d+)$/.test(n.id))
+    .filter(n => !(n.type === 'profile_like' && /^like-\d+$/.test(n.id)))
     .filter(({ title }) => !/^(new room member$|level up!)/i.test(title.trim()))
     .map((notification) => {
       if (notification.type === 'gift' && /^(Charm item received|Item added to your charm)$/.test(notification.title)) {
@@ -66,7 +75,7 @@ function mergeCharmGiftNotifications(userId: string, current: Notification[], gi
 function loadNotifications(userId: string, allowLegacy = false): Notification[] {
   const saved = localStorage.getItem(`genc_notifications:${userId}`)
     ?? (allowLegacy ? localStorage.getItem('genc_notifications') : null);
-  return mergeCharmGiftNotifications(userId, saved ? JSON.parse(saved) : userId === INITIAL_USER.id ? INITIAL_NOTIFICATIONS : [], loadCharmGifts());
+  return mergeCharmGiftNotifications(userId, saved ? JSON.parse(saved) : [], accountServerConfigured ? [] : loadCharmGifts());
 }
 
 export interface BlockedProfile {
@@ -103,8 +112,8 @@ interface AuthContextType {
   toggleMute: () => void;
   markNotificationsAsRead: () => void;
   autoJoin: () => { roomId: string; roomName: string } | null;
-  addFriend: (usernameOrName: string, targetId?: string) => boolean;
-  removeFriend: (id: string) => void;
+  addFriend: (usernameOrName: string, targetId?: string) => Promise<boolean>;
+  removeFriend: (id: string) => Promise<boolean>;
   createPost: (roomId: string, roomName: string, text: string, imageBase64?: string | null) => void;
   likePost: (postId: string) => void;
   commentOnPost: (postId: string, text: string) => void;
@@ -112,37 +121,31 @@ interface AuthContextType {
   blockProfile: (profile: BlockedProfile) => void;
   unblockProfile: (id: string) => void;
   isInteractionBlocked: (id: string) => boolean;
+  refreshStats: (targetId:string)=>Promise<void>;
   getProfileStats: (targetId: string) => { likes: number; friends: number; liked: boolean };
-  likeUserProfile: (targetUserId: string, targetName: string) => void;
+  likeUserProfile: (targetUserId: string) => void;
   reportPost: (postId: string, reason: string, details?: string) => void;
   isAuthenticated: boolean;
+  showWelcomeTour: boolean;
+  dismissWelcomeTour: () => void;
   login: (userIdOrEmail: string, password: string) => Promise<{ success: boolean; error?: string }>;
   signup: (username: string, email: string, password: string) => Promise<{ success: boolean; error?: string }>;
   logout: () => void;
 }
 
-const FRIEND_BOOK_PREFIX = 'genc_friends:';
 const PROFILE_LIKE_PREFIX = 'genc_profile_like:';
-
-function loadFriends(userId: string): Friend[] {
-  const saved = localStorage.getItem(FRIEND_BOOK_PREFIX + userId);
-  if (saved) return JSON.parse(saved);
-  if (userId === INITIAL_USER.id) {
-    const legacy = localStorage.getItem('genc_friends');
-    return legacy ? JSON.parse(legacy) : INITIAL_FRIENDS;
-  }
-  return [];
-}
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User>(() => {
     const saved = localStorage.getItem('genc_user');
-    return saved ? readLocalUser(saved) : INITIAL_USER;
+    const profile = saved ? readLocalUser(saved) : INITIAL_USER;
+    return profile.id==='user-me' ? INITIAL_USER : profile;
   });
 
   useEffect(() => {
+    if (accountServerConfigured) return;
     function refreshGifts(event: StorageEvent) {
       if (event.key !== CHARM_GIFT_KEY) return;
       const gifts = loadCharmGifts();
@@ -168,6 +171,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [user.collection]);
 
   async function giftCharmItem(recipientId: string, charmId: CharmId, itemId: InlayId) {
+    if (accountServerConfigured) {
+      if (isInteractionBlocked(recipientId)) return 'You can’t send an item to this profile.';
+      const copy = user.collection?.inlays.find(c => c.itemId === itemId && c.expiresAt > Date.now());
+      if (!copy) return 'That item has expired.';
+      try {
+        await serverRequest('companion-gifts', { recipientId, charmId, itemCopyId: copy.copyId });
+        setUser(current => current.id !== user.id || !current.collection ? current : {
+          ...current, collection: expireCollection({ ...current.collection,
+            inlays: current.collection.inlays.filter(c => c.copyId !== copy.copyId) }),
+        });
+        return null;
+      } catch (error) {
+        return error instanceof Error ? error.message : 'Could not send gift.';
+      }
+    }
     function transfer() {
       const sender = loadLocalProfile(user.id) ?? user;
       const recipient = loadLocalProfile(recipientId);
@@ -230,16 +248,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setNotificationInbox((inbox) => ({ ...inbox, notifications: update(inbox.notifications) }));
   };
 
-  const [friendBook, setFriendBook] = useState(() => ({ userId: user.id, friends: loadFriends(user.id) }));
-  if (friendBook.userId !== user.id) setFriendBook({ userId: user.id, friends: loadFriends(user.id) });
-  const { friends } = friendBook;
-  const setFriends = (update: (current: Friend[]) => Friend[]) =>
-    setFriendBook(book => ({ ...book, friends: update(book.friends) }));
+  const [friendBook, setFriendBook] = useState<{userId:string; friends:Friend[]}>({userId:'',friends:[]});
+  const friends = friendBook.userId === user.id ? friendBook.friends : [];
+  async function refreshFriends() {
+    const token = accountToken();
+    if (!accountServerConfigured || !token) return;
+    const list = await serverRequest<(Friend & {onlineStatus:boolean})[]>('friends/list').catch(()=>[]);
+    if (token===accountToken()) setFriendBook({userId:user.id,friends:list.filter(f=>f.onlineStatus).map(f=>({
+      ...f, status:'online', photoUrl:f.photoUrl || '/avatars/default-1-panda.png',
+    }))});
+  }
   const [, refreshProfileStats] = useState(0);
 
   useEffect(() => {
     function refresh(event: StorageEvent) {
-      if (!event.key || event.key.startsWith(PROFILE_LIKE_PREFIX) || event.key.startsWith(FRIEND_BOOK_PREFIX)) {
+      if (!event.key || event.key.startsWith(PROFILE_LIKE_PREFIX)) {
         refreshProfileStats(version => version + 1);
       }
     }
@@ -261,7 +284,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const profiles = [...current, profile];
     localStorage.setItem(BLOCKED_PREFIX + user.id, JSON.stringify(profiles));
     setBlockedBook({ userId: user.id, profiles });
-    removeFriend(profile.id);
+    if (friends.some(f=>f.id===profile.id)) void removeFriend(profile.id);
   }
 
   function unblockProfile(id: string) {
@@ -282,24 +305,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
 
   const [transactions, setTransactions] = useState<CoinTransaction[]>(() => {
     const saved = localStorage.getItem('genc_transactions');
-    return saved
-      ? JSON.parse(saved)
-      : [
-          { id: 't1', userId: 'user-me', amount: 100, type: 'room_join', description: 'Welcome starter coins', createdAt: '2 days ago' },
-          { id: 't2', userId: 'user-me', amount: 50, type: 'top_up', description: 'Daily login bonus', createdAt: 'Yesterday' },
-        ];
+    return saved ? JSON.parse(saved) : [];
   });
 
   const [posts, setPosts] = useState<Post[]>(() => {
+    if (accountServerConfigured) return [];
     const saved = localStorage.getItem('genc_posts');
-    return saved ? JSON.parse(saved) : INITIAL_POSTS;
+    return saved ? cleanPosts(JSON.parse(saved)) : [];
   });
 
   const [soundEnabled, setSoundEnabledState] = useState(areSoundsEnabled());
+  const [showWelcomeTour,setShowWelcomeTour] = useState(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
     return accountServerConfigured
       ? Boolean(accountToken()) && localStorage.getItem('genc_server_authenticated') === 'true'
-      : localStorage.getItem('genc_is_authenticated') === 'true';
+      : localPreview && /^user-\d+$/.test(user.id) && localStorage.getItem('genc_is_authenticated') === 'true';
   });
 
   useEffect(() => {
@@ -308,12 +328,58 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, [isAuthenticated, user.id]);
 
   useEffect(() => {
-    localStorage.setItem('genc_posts', JSON.stringify(posts));
+    if (!accountServerConfigured) localStorage.setItem('genc_posts', JSON.stringify(posts));
   }, [posts]);
 
   useEffect(() => {
-    saveLocalProfile(user);
-  }, [user]);
+    if (isAuthenticated) saveLocalProfile(user);
+  }, [user, isAuthenticated]);
+
+  const [serverGifts, setServerGifts] = useState<CharmItemGift[]>([]);
+  const equipmentQueue = React.useRef(Promise.resolve());
+  useEffect(() => {
+    if (!accountServerConfigured || !isAuthenticated) return;
+    let active = true;
+    let busy = false;
+    const refresh = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      const revision = equipmentQueue.current;
+      try {
+        await revision;
+        const [collection, gifts, board, wallet] = await Promise.all([
+          serverRequest<Collection>('equipment'), serverRequest<CharmItemGift[]>('companion-gifts'),
+          serverRequest<Post[]>('boards'),
+          serverRequest<{coins:number}>('shop/arena-inventory').catch(()=>null),
+        ]);
+        if (!active) return;
+        if (revision === equipmentQueue.current) {
+          setUser(current => current.id === user.id ? { ...current, collection, coins:wallet?.coins??current.coins } : current);
+        }
+        setServerGifts(gifts);
+        setPosts(cleanPosts(board));
+        setNotificationInbox(inbox => ({ ...inbox,
+          notifications: mergeCharmGiftNotifications(inbox.userId, inbox.notifications, gifts) }));
+      } catch (error) {
+        console.warn('Account refresh failed, retrying', error);
+      } finally { busy = false; }
+    };
+    void refresh();
+    const timer = window.setInterval(refresh, 6000);
+    window.addEventListener('focus', refresh);
+    return () => { active = false; clearInterval(timer); window.removeEventListener('focus', refresh); };
+  }, [isAuthenticated, user.id]);
+
+  async function writeBoard(body: object) {
+    const token = accountToken();
+    try {
+      await serverRequest('boards', body, token);
+      const board = await serverRequest<Post[]>('boards', undefined, token);
+      if (token === accountToken()) setPosts(cleanPosts(board));
+    } catch {
+      window.alert('Board update failed. Please try again.');
+    }
+  }
 
   useEffect(() => {
     localStorage.setItem('genc_favorites', JSON.stringify(favoriteRoomIds));
@@ -345,8 +411,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   useEffect(() => {
-    localStorage.setItem(FRIEND_BOOK_PREFIX + friendBook.userId, JSON.stringify(friendBook.friends));
-  }, [friendBook]);
+    if (!isAuthenticated || !accountServerConfigured) return;
+    void refreshFriends();
+    const timer = window.setInterval(refreshFriends, 8000);
+    return () => clearInterval(timer);
+  }, [user.id, isAuthenticated]);
 
   useEffect(() => {
     localStorage.setItem('genc_transactions', JSON.stringify(transactions));
@@ -375,6 +444,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       }
     }
     if (!updates.collection) return;
+    if (accountServerConfigured) {
+      const { featuredCharm, charmInlays } = updates.collection;
+      const token = accountToken();
+      equipmentQueue.current = equipmentQueue.current.then(async () => {
+        await serverRequest('equipment', { featuredCharm, charmInlays }, token);
+      }).catch(() => window.alert('Equipment update failed. Please try again.'));
+    }
 
     for (const charmId of updates.collection.charms) {
       const itemId = updates.collection.charmInlays[charmId];
@@ -413,7 +489,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const claimDailySpin = async (): Promise<number | null> => {
-    const current = loadLocalProfile(user.id) ?? user;
+    const current = accountServerConfigured ? user : loadLocalProfile(user.id) ?? user;
     if (accountServerConfigured) {
       const award = await serverRequest<{ coins: number; prize: number; day: string }>('shop/daily-spin', {});
       setUser(previous => previous.id === user.id
@@ -447,7 +523,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const buyMysteryBox = async (boxId: string, requestId: string): Promise<ScratchPack | null> => {
-    const current = loadLocalProfile(user.id) ?? user;
+    const current = accountServerConfigured ? user : loadLocalProfile(user.id) ?? user;
     const pending = current.scratchPack;
     if (pending && pending.revealed.length < pending.rewards.length) {
       setUser(current);
@@ -504,7 +580,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   function revealScratchCard(packId: string, index: number) {
-    const current = loadLocalProfile(user.id) ?? user;
+    const current = accountServerConfigured ? user : loadLocalProfile(user.id) ?? user;
     const pack = current.scratchPack;
     if (!pack || pack.id !== packId || !pack.rewards[index] || pack.revealed.includes(index)) return;
     const nextUser = { ...current, scratchPack: { ...pack, revealed: [...pack.revealed, index] } };
@@ -531,41 +607,36 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     return { roomId: available.id, roomName: available.roomName };
   };
 
-  const addFriend = (name: string, targetId?: string): boolean => {
-    const query = name.trim().replace(/^@/, '').toLowerCase();
-    if (!query || targetId === user.id || (targetId && (isInteractionBlocked(targetId) || friends.some(friend => friend.id === targetId)))) return false;
-    if (!targetId && [user.id, user.username, user.displayName, user.email].some(
-      (identifier) => identifier.toLowerCase() === query,
-    )) return false;
-    const newFriend: Friend = {
-      id: targetId ?? `friend-${Date.now()}`,
-      username: name.toLowerCase().replace(/\s+/g, '_'),
-      displayName: name,
-      photoUrl: '/public/avatars/default-2-corgi.png',
-      status: 'online',
-      level: 1,
-    };
-    setFriends((prev) => [newFriend, ...prev]);
-    playNotificationSound();
-    // Notification for friend add
-    addNotification({
-      id: `fn-${Date.now()}`,
-      title: 'New Friend Added 🤝',
-      message: `${name} is now in your friend circle!`,
-      type: 'friend_add',
-      actorName: name,
-      actorPhoto: '/public/avatars/default-2-corgi.png',
-      time: 'Just now',
-      read: false,
-    });
-    return true;
+  const addFriend = async (name:string, targetId?:string) => {
+    try {
+      if (!accountServerConfigured) throw new Error('Friend requests require a live account.');
+      const query = name.trim().replace(/^@/, '').toLowerCase();
+      if (!targetId) {
+        const match = await serverRequest<{id:string}>('friends/by-username/'+encodeURIComponent(query));
+        targetId = match.id;
+      }
+      if (targetId===user.id || isInteractionBlocked(targetId)) return false;
+      await serverRequest('friends/request',{receiverId:targetId});
+      return true;
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Friend request failed.');
+      return false;
+    }
   };
 
-  const removeFriend = (id: string) => {
-    setFriends((prev) => prev.filter((f) => f.id !== id));
+  const removeFriend = async (id:string) => {
+    try {
+      await serverRequest('friends/'+encodeURIComponent(id),undefined,accountToken(),'DELETE');
+      await refreshFriends();
+      return true;
+    } catch { window.alert('Could not remove friend.'); return false; }
   };
 
   const createPost = (roomId: string, roomName: string, text: string, imageBase64?: string | null) => {
+    if (accountServerConfigured) {
+      void writeBoard({ action: 'create', id: createId(), roomId, roomName, text, imageBase64 });
+      return;
+    }
     const newPost: Post = {
       id: `post-${Date.now()}`,
       roomId,
@@ -587,6 +658,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const likePost = (postId: string) => {
+    if (accountServerConfigured) { void writeBoard({ id: postId, action: posts.find(p => p.id === postId)?.likedByMe ? 'unlike' : 'like' }); return; }
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id === postId) {
@@ -604,6 +676,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const commentOnPost = (postId: string, text: string) => {
+    if (accountServerConfigured) { void writeBoard({ id: postId, action: 'comment', text }); return; }
     if (!text.trim()) return;
     const newComment: PostComment = {
       id: `comment-${Date.now()}`,
@@ -629,69 +702,41 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     );
     playMessageSound();
 
-    // Occasional simulated reply from other members on your comment
-    setTimeout(() => {
-      const replies = [
-        'Awesome perspective!',
-        'Totally agree with this! 🔥',
-        'Vibing with this post ✨',
-        'Let us meet in the room!',
-      ];
-      const botReply: PostComment = {
-        id: `bot-c-${Date.now()}`,
-        postId,
-        authorId: 'user-maya',
-        authorName: 'Maya Phoenix',
-        authorPhoto: '/public/avatars/default-3-alien.png',
-        authorVipTier: 'elite',
-        text: replies[Math.floor(Math.random() * replies.length)],
-        createdAt: 'Just now',
-      };
-      setPosts((p) =>
-        p.map((post) =>
-          post.id === postId ? { ...post, comments: [...post.comments, botReply] } : post
-        )
-      );
-      playNotificationSound();
-    }, 2000);
   };
 
+  const [statsById,setStatsById] = useState<Record<string,{likes:number; friends:number; liked:boolean}>>({});
+  const refreshStats = React.useCallback(async (targetId:string) => {
+    if (!accountServerConfigured || !targetId) return;
+    const token = accountToken();
+    try {
+      const data = await serverRequest<{likesCount:number;friendCount:number;hasLiked:boolean}>('users/'+encodeURIComponent(targetId)+'/profile-card');
+      if (token===accountToken()) setStatsById(prev=>({...prev,[targetId]:{likes:data.likesCount,friends:data.friendCount,liked:data.hasLiked}}));
+    } catch { /* Keep the previous counts if the profile is temporarily unavailable. */ }
+  },[]);
+  useEffect(()=>{if(isAuthenticated) void refreshStats(user.id)},[user.id,isAuthenticated,refreshStats]);
   const getProfileStats = (targetId: string) => {
+    if (accountServerConfigured) return statsById[targetId] ?? {likes:0,friends:0,liked:false};
     const likePrefix = `${PROFILE_LIKE_PREFIX}${encodeURIComponent(targetId)}:`;
-    const network = new Set((targetId === user.id ? friends : loadFriends(targetId)).map(friend => friend.id));
-    let likes = 0;
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith(likePrefix)) likes += 1;
-      if (!key.startsWith(FRIEND_BOOK_PREFIX)) continue;
-      const owner = key.slice(FRIEND_BOOK_PREFIX.length);
-      const list = owner === user.id ? friends : loadFriends(owner);
-      if (list.some(friend => friend.id === targetId)) network.add(owner);
-    }
-    if (friends.some(friend => friend.id === targetId)) network.add(user.id);
-    network.delete(targetId);
-    return { likes, friends: network.size, liked: localStorage.getItem(likePrefix + encodeURIComponent(user.id)) !== null };
+    const likes = Object.keys(localStorage).filter(key=>key.startsWith(likePrefix)).length;
+    return { likes, friends:targetId===user.id ? friends.length : Number(friends.some(f=>f.id===targetId)),
+      liked: localStorage.getItem(likePrefix + encodeURIComponent(user.id)) !== null };
   };
 
-  const likeUserProfile = (targetUserId: string, targetName: string) => {
+  const likeUserProfile = (targetUserId: string) => {
     if (targetUserId === user.id || isInteractionBlocked(targetUserId)) return;
+    if (accountServerConfigured) {
+      void serverRequest('users/'+encodeURIComponent(targetUserId)+'/like',{}).then(()=>refreshStats(targetUserId))
+        .catch(()=>window.alert('Could not update this like.'));
+      return;
+    }
     const key = `${PROFILE_LIKE_PREFIX}${encodeURIComponent(targetUserId)}:${encodeURIComponent(user.id)}`;
     if (localStorage.getItem(key)) return;
     localStorage.setItem(key, 'true');
     refreshProfileStats(version => version + 1);
-    addNotification({
-      id: `like-${Date.now()}`,
-      title: 'Profile Liked! ❤️',
-      message: `${targetName} received your profile like!`,
-      type: 'profile_like',
-      actorName: targetName,
-      actorPhoto: '/public/avatars/default-3-alien.png',
-      time: 'Just now',
-      read: false,
-    });
-    playNotificationSound();
   };
 
   const reportPost = (postId: string, reason: string, details?: string) => {
+    if (accountServerConfigured) { void writeBoard({ id: postId, action: 'report', text: [reason, details].filter(Boolean).join(' — ') }); return; }
     setPosts((prev) =>
       prev.map((p) => {
         if (p.id === postId) {
@@ -721,12 +766,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   async function signInWithServer(path: 'login' | 'register', body: object) {
+    let registered = false;
     try {
-      const { access_token } = await accountRequest<{ access_token: string }>(path, body);
-      const profile = await accountRequest<User & { bannerUrl?: string }>('me', undefined, access_token);
-      const inventory = await serverRequest<{ charms: CharmId[]; spinDay?: string }>('shop/arena-inventory', undefined, access_token)
-        .catch(() => undefined);
-      const saved = loadLocalProfile(profile.id);
+      type Profile = User & { bannerUrl?: string };
+      const { access_token, profile: created } = await accountRequest<{ access_token: string; profile?: Profile }>(path, body);
+      registered = path === 'register';
+      // Older servers return just the token. New accounts have no legacy inventory.
+      const profile = created ?? await accountRequest<Profile>('me', undefined, access_token);
+      const saved = registered ? undefined : loadLocalProfile(profile.id) ?? (profile.id === user.id ? user : undefined);
+      let collection: Collection = EMPTY_COLLECTION;
+      let spinDay: string | undefined;
+      if (!registered) {
+        await importDeviceData(profile.id, saved, access_token);
+        const [equipment, inventory] = await Promise.all([
+          serverRequest<Collection>('equipment', undefined, access_token),
+          serverRequest<{ spinDay?: string }>('shop/arena-inventory', undefined, access_token).catch(() => undefined),
+        ]);
+        collection = equipment;
+        spinDay = inventory?.spinDay;
+      }
       const nextUser = {
         ...INITIAL_USER,
         ...profile,
@@ -739,19 +797,24 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         coverUrl: profile.bannerUrl ?? undefined,
         bio: profile.bio ?? '',
         coins: profile.coins,
-        dailySpin: inventory?.spinDay ? { day: inventory.spinDay, count: 1 } : undefined,
-        collection: inventory
-          ? { ...(saved?.collection ?? EMPTY_COLLECTION), charms: [...new Set([...(saved?.collection?.charms ?? []), ...inventory.charms])] }
-          : saved?.collection,
-        welcomeTourPending: saved ? saved.welcomeTourPending : path === 'register',
+        dailySpin: spinDay ? { day: spinDay, count: 1 } : undefined,
+        collection,
+        vipTier: profile.vipTier,
       };
       saveLocalProfile(nextUser);
       sessionStorage.setItem('genc_account_access_token', access_token);
       localStorage.setItem('genc_server_authenticated', 'true');
+      setShowWelcomeTour(registered);
       setUser(nextUser);
       setIsAuthenticated(true);
       return { success: true };
     } catch (error) {
+      if (registered) return { success: false, error: 'Account created. Please log in to finish setup.' };
+      if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError' || error.name === 'TypeError')) {
+        return { success: false, error: path === 'register'
+          ? 'Could not confirm signup. Check your connection and try logging in before signing up again.'
+          : 'Could not reach the account server. Check your connection and try again.' };
+      }
       return { success: false, error: error instanceof Error ? error.message : 'Account server is unavailable.' };
     }
   }
@@ -762,6 +825,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return { success: false, error: 'Please enter your User ID/username and password.' };
     }
 
+    if (!accountServerConfigured && !localPreview) return { success:false, error:'The account server is not configured for this build.' };
     if (accountServerConfigured) {
       return signInWithServer('login', { identifier: trimmedId, password });
     }
@@ -787,8 +851,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (matched.user) {
           setUser(loadLocalProfile(matched.user.id) ?? matched.user);
         }
-      } else if (trimmedId.toLowerCase() === 'alex' && password === 'password123') {
-        setUser(loadLocalProfile(INITIAL_USER.id) ?? INITIAL_USER);
       } else {
         return { success: false, error: 'No local account found. Please sign up first.' };
       }
@@ -817,6 +879,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return { success: false, error: 'Password must be at least 4 characters long.' };
     }
 
+    if (!accountServerConfigured && !localPreview) return { success:false, error:'The account server is not configured for this build.' };
     if (accountServerConfigured) {
       return signInWithServer('register', {
         username: cleanUser.toLowerCase().replace(/\s+/g, '_'),
@@ -830,7 +893,6 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       id: `user-${Date.now()}`,
       username: cleanUser.toLowerCase().replace(/\s+/g, '_'),
       displayName: cleanUser,
-      welcomeTourPending: true,
       email: cleanEmail,
       photoUrl: '/avatars/default-1-panda.png',
       bio: 'New explorer in GenC Vibez ✨',
@@ -861,6 +923,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       return { success: false, error: 'Could not save the local account.' };
     }
 
+    setShowWelcomeTour(true);
     setUser(newUser);
     localStorage.setItem('genc_user', JSON.stringify(newUser));
     localStorage.setItem('genc_is_authenticated', 'true');
@@ -872,12 +935,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
+    if (accountServerConfigured) { setPosts([]); setServerGifts([]); }
     setPaidVip(null);
+    setFriendBook({userId:'',friends:[]});
+    setStatsById({});
     setServerInbox(undefined);
     localStorage.removeItem('genc_is_authenticated');
     localStorage.removeItem('genc_server_authenticated');
     sessionStorage.removeItem('genc_account_access_token');
     sessionStorage.removeItem('genc_arena_access_token');
+    setShowWelcomeTour(false);
     setIsAuthenticated(false);
   };
 
@@ -895,7 +962,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         soundEnabled,
         toggleFavorite,
         giftCharmItem,
-        receivedCharmItems: loadCharmGifts().filter(gift => gift.recipientId === user.id
+        receivedCharmItems: (accountServerConfigured ? serverGifts : loadCharmGifts()).filter(gift => gift.recipientId === user.id
           && activeCollection?.inlays.some(copy => copy.copyId === gift.id)),
         updateProfile,
         addCoins,
@@ -916,10 +983,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         blockProfile,
         unblockProfile,
         isInteractionBlocked,
-        getProfileStats,
+        getProfileStats, refreshStats,
         likeUserProfile,
         reportPost,
         isAuthenticated,
+        showWelcomeTour, dismissWelcomeTour: () => setShowWelcomeTour(false),
         login,
         signup,
         logout,

@@ -1,3 +1,5 @@
+import { guidance, rehearsal, rehearse, distance, door } from './nightGuide';
+import { ArrowUp, ArrowUpFromLine, Compass } from 'lucide-react';
 import ArenaChat from './ArenaChat';
 import { useAuth } from '../contexts/AuthContext';
 import { fetchArenaInventory } from '../utils/arenaInventory';
@@ -39,12 +41,13 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   const companions = (accountServerConfigured ? remoteCompanions : user.collection?.charms) ?? [];
   const companion = selection && companions.includes(selection) ? selection : companions[0];
 
+  const [practice, setPractice] = useState(false);
   const [turn, setTurn] = useState(0);
   const [zoom, setZoom] = useState(7.2);
   const [difficulty,setDifficulty] = useState('normal');
-  const [pitch,setPitch] = useState(.32);
+  const [pitch,setPitch] = useState(.46);
   const [sensitivity,setSensitivity] = useState(1);
-  const [align,setAlign] = useState(true);
+  const [align,setAlign] = useState(false);
   const [behind,setBehind] = useState(false);
   const manual = useRef(0);
   const heading = useRef<number | null>(null);
@@ -128,11 +131,15 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   }, [userId, inventoryRevision, Boolean(connection)]);
 
   function send(message: string) {
+    if (practice) {
+      setSnapshot(s => s?.id==='walk' ? rehearse(s,message) : s);
+      return;
+    }
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(message);
   }
 
   useEffect(() => {
-    if (!attempt || !companion) return;
+    if (!attempt || !companion || practice) return;
     const config = shelterRunConnection();
     if (!config) return;
     const active = new WebSocket(config.url);
@@ -150,6 +157,16 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     active.onclose = event => setError(event.reason || (event.code === 1008
       ? 'The server rejected this session. Sign in again to join.'
       : 'Connection lost. Reconnect within 25 seconds to return to a live match.'));
+    return () => {
+      active.onmessage=null;
+      active.onclose=null;
+      active.close();
+      if (socket.current===active) socket.current=null;
+    };
+  }, [attempt, companion, mode, practice]);
+
+  useEffect(() => {
+    if (!attempt || settings) return;
     const stop = () => {
       keys.current.clear(); setBehind(false); heading.current=null;
       thumb.current = { x: 0, y: 0 };
@@ -157,13 +174,13 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.target instanceof HTMLInputElement || event.key==="Enter") return;
-      if (event.target instanceof HTMLButtonElement && event.code === 'Space') return;
+      if (event.target instanceof HTMLButtonElement && event.code === 'Space' && event.target.matches(':focus-visible')) return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(event.code)) event.preventDefault();
       keys.current.add(event.code);
       if (event.repeat) return;
       if (event.code === 'Space') send('jump');
       if (event.code === 'KeyE') send('interact');
-      if (event.code === 'KeyC') setCrouch(value => !value);
+      if (event.code === 'KeyC') { setSprint(false); setCrouch(value => !value); }
       if (event.code === 'KeyB') setBehind(true);
       if (event.code === 'KeyQ') rotate(Math.PI / 4);
       if (event.code === 'KeyR') rotate(-Math.PI / 4);
@@ -199,10 +216,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       send(encode(moveX) + encode(moveZ) + Number(controls.current.sprint || held.has('ShiftLeft') || held.has('ShiftRight')) + Number(controls.current.crouch));
     }, 75);
     return () => {
-      active.onmessage=null;
-      active.onclose = null;
-      active.close();
-      if (socket.current === active) socket.current = null;
+      send('0000');
       window.clearInterval(input);
       stop();
       window.removeEventListener('keydown', onKeyDown);
@@ -210,7 +224,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       window.removeEventListener('blur', stop);
       document.removeEventListener('visibilitychange', stop);
     };
-  }, [attempt, companion, mode]);
+  }, [attempt, practice, settings]);
 
   useEffect(() => {
     const ctx = audio.current;
@@ -250,20 +264,20 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
   },[settings,mode,phase]);
   const playing = phase === 'round' || phase === 'chase';
   const watched = snapshot?.players.find(player=>player.id===subject);
-  const target = snapshot && houses[snapshot.target];
-  const destination = snapshot && watched && target && (
-    snapshot.challenge === 'still' ? null :
-    snapshot.challenge === 'shelter' || snapshot.challenge === 'hide' ?
-      houses.map(h=>({x:h.x,z:h.z+4})).sort((a,b)=>Math.hypot(a.x-watched.x,a.z-watched.z)-Math.hypot(b.x-watched.x,b.z-watched.z))[0] :
-    snapshot.challenge==='upstairs' && Math.abs(target.x-watched.x)<4 && Math.abs(target.z-watched.z)<4?
-      {x:target.x-2.3,z:target.z+(Math.abs(watched.x-target.x+2.3)<.72?-1:2.5)} :
-    snapshot.challenge === 'plaza' || (snapshot.challenge === 'key' && !watched.key) ? {x:0,z:0} :
-    snapshot.challenge === 'cross' ? {x:watched.x,z:7} :
-    snapshot.challenge === 'escape' ? {x:0,z:0} :
-    {x:target.x,z:target.z+4});
-  const nearby = self && houses.find(h=>Math.hypot(self.x-h.x,self.z-h.z-4)<1.7);
-  const interaction = self?.hidden ? 'Leave hiding' : nearby ? 'Door' :
-    snapshot?.challenge==='key' && !self?.key ? 'Pick up' : crouch ? 'Hide' : 'Interact';
+  const guide = snapshot && watched ? guidance(snapshot,watched) : {label:'',path:[]};
+  const next = guide.path[0];
+  const bearing = watched && next ? Math.atan2(next.x-watched.x,watched.z-next.z) : 0;
+  const screenAngle = bearing + camera + (behind ? Math.PI : 0);
+  const nearby = self ? houses.findIndex(h=>distance(self,door(h))<=1.65 && distance(self,door(h))>.65) : -1;
+  const interaction = self?.hidden ? 'Unhide' : nearby>=0 ? snapshot?.doors[nearby] ? 'Close' : 'Open' :
+    guide.label==='Pick up key' ? 'Pick up' : crouch ? 'Hide' : 'Use';
+  function centerView() {
+    heading.current=null;
+    setBehind(false);
+    setPitch(.46);
+    setZoom(7.2);
+    setCamera(v=>v+Math.atan2(Math.sin(-bearing-v),Math.cos(-bearing-v)));
+  }
 
   const lastSound = useRef({ x:0, z:0, doors:'', remaining:-1, step:0, growl:0 });
   useEffect(()=>{
@@ -358,6 +372,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
 
   function leaveMatch() {
     send('leave');
+    setPractice(false);
     setAttempt(0);
     setSnapshot(null);
     setError('');
@@ -372,8 +387,8 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
     const bounds = event.currentTarget.getBoundingClientRect();
     const x = (event.clientX - bounds.left - bounds.width / 2) / (bounds.width / 2);
     const y = (event.clientY - bounds.top - bounds.height / 2) / (bounds.height / 2);
-    const radius = Math.max(1, Math.hypot(x, y));
-    const position = { x: x / radius, y: y / radius };
+    const angle = Math.round(Math.atan2(y,x)*4/Math.PI)*Math.PI/4;
+    const position = Math.hypot(x,y)<.17 ? {x:0,y:0} : { x: Math.cos(angle), y: Math.sin(angle) };
     thumb.current = position;
     setStick(position);
   }
@@ -403,7 +418,7 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       <label className="flex items-center gap-2"><input type="checkbox" checked={sound} onChange={event => setSound(event.target.checked)} /> Arena audio</label>
       {Object.entries(mix).map(([k,v])=><label key={k} className="capitalize">{k} <input type="range" min="0" max="1" step=".05" value={v} onChange={e=>setMix({...mix,[k]:+e.target.value})}/></label>)}
       {Object.entries(fx).map(([k,v])=><label key={k}><input type="checkbox" checked={v} onChange={()=>setFx({...fx,[k]:!v})}/> {k==='shake'?'Camera shake':k==='flashes'?'Flashing lights':'Intense effects'}</label>)}
-      {attempt > 0 && <span className="text-xs text-indigo-200">{mode==='bots' ? 'Practice paused.' : 'Live rounds keep running while settings are open.'}</span>}
+      {attempt > 0 && <span className="text-xs text-indigo-200">{practice || mode==='bots' ? 'Practice paused.' : 'Live rounds keep running while settings are open.'}</span>}
     </div>}
     {!attempt ? <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_16rem]">
       <div className="space-y-3">
@@ -418,7 +433,10 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
           onClick={() => setInventoryRevision(value => value + 1)} className="underline">Retry</button></p>
           : connection && !remoteCompanions ? <p role="status" className="text-sm">Loading your companions…</p>
           : !companion && <p className="text-sm text-indigo-100">You need to collect a companion before entering Nightfall Arena.</p>}
+        <p className="text-sm text-teal-100">Slide the arrow pad or use WASD to move. Drag the scene to look around. Tap the gold arrow to face your next turn.</p>
         <div className="flex flex-wrap gap-2">
+          {!accountServerConfigured && <button type="button" className="rounded-xl bg-amber-200 px-4 py-2.5 font-bold text-slate-950"
+            onClick={()=>{setPractice(true);setSnapshot(rehearsal(userId,companion ?? 'horse'));setAttempt(1)}}>Try controls</button>}
           <button type="button" disabled={!connection || !companion || !!inventoryError} onClick={() => { setMode("live"); join(); }}
             className="rounded-xl bg-violet-300 px-4 py-2.5 font-bold text-slate-950 disabled:opacity-40">Join Live Match</button>
           <select aria-label="Bot difficulty" className="rounded-xl bg-slate-800 px-3" value={difficulty} onChange={e=>setDifficulty(e.target.value)}>
@@ -443,8 +461,8 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
       {error ? <div role="alert" className="rounded-xl bg-rose-950 p-3">
         <p>{error}</p><button type="button" onClick={join} className="mt-2 rounded-lg bg-white/15 px-3 py-2">Reconnect</button>
       </div> : !snapshot ? <p role="status" className="rounded-xl bg-white/10 p-4">Connecting to the waiting lobby…</p> : <>
-        <ArenaChat key={snapshot.id} packet={snapshot} userId={userId} send={send} spectator={eliminated && phase!=='finished'}
-          stop={()=>{keys.current.clear();clearStick();send('0000')}} notify={()=>{if(sound)chime(audio.current,780,mix.chat)}}/>
+        {!practice && <ArenaChat key={snapshot.id} packet={snapshot} userId={userId} send={send} spectator={eliminated && phase!=='finished'}
+          stop={()=>{keys.current.clear();clearStick();send('0000')}} notify={()=>{if(sound)chime(audio.current,780,mix.chat)}}/>}
         {phase === 'lobby' ? <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white/10 p-3">
           <div><strong>{mode === 'bots' ? 'You + 9 bots' : `${snapshot.players.length}/40 players`}</strong>
             <p className="text-sm text-indigo-200">{snapshot.remaining == null ? 'Waiting for 10 ready players' : `Starting in ${seconds(snapshot.remaining)}`}</p>
@@ -475,30 +493,43 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
             </li>)}</ol>
           </details>
         </div> : <div className={`night-objective flex items-center justify-between gap-2 rounded-xl p-3 ${phase === 'chase' || (snapshot.remaining ?? 9) <= 5 ? 'bg-rose-950 ring-1 ring-rose-500' : 'bg-white/10'}`}>
-          <div><strong>Round {snapshot.round + 1} · {phase === 'chase' ? 'The hunt is on' : title}</strong>
+          <div><strong>{practice ? 'Practice' : 'Round '+(snapshot.round+1)} · {phase === 'chase' ? 'The hunt is on' : title}</strong>
             <p className="text-sm text-indigo-100">{eliminated ? `Eliminated · ${challenges[self.failed ?? '']?.[0] ?? self.failed ?? 'Spectating'}`
               : phase === 'chase' ? self?.safe ? 'Protected this round.' : snapshot.monster.strike && snapshot.monster.target===userId ? 'Caught by the Watcher!' : 'Task missed. The Watcher is hunting.' : rule}</p>
           </div>
-          <div className="text-right"><p className="text-xl font-black tabular-nums">{phase==='chase'?'00:00':seconds(snapshot.remaining ?? 0)}</p>
-            <p className="text-xs text-indigo-200">{alive.length}/{snapshot.players.length} survivors</p>
+          <div className="text-right"><p className="text-xl font-black tabular-nums">{practice?'∞':phase==='chase'?'00:00':seconds(snapshot.remaining ?? 0)}</p>
+            <p className="text-xs text-indigo-200">{practice?'Free walk':alive.length+'/'+snapshot.players.length+' survivors'}</p>
           </div>
         </div>}
         {phase==='lobby' && snapshot.remaining!=null && snapshot.remaining<=3 &&
           <strong className="night-count" key={snapshot.remaining}>{snapshot.remaining||'Go!'}</strong>}
         {eliminated && playing && <strong className="night-out" key={self?.id}>#{ranking.indexOf(self!)+1} · {seconds(self?.survived??0)} survived · {spectating?"Spectating":"Caught"}</strong>}
-        {phase !== 'finished' && <ShelterArenaScene fx={fx} snapshot={snapshot} subject={subject} spectating={eliminated && spectating} angle={camera+(behind?Math.PI:0)} pitch={pitch} quality={quality} zoom={zoom}
+        {phase !== 'finished' && <ShelterArenaScene trail={guide.path} fx={fx} snapshot={snapshot} subject={subject} spectating={eliminated && spectating} angle={camera+(behind?Math.PI:0)} pitch={pitch} quality={quality} zoom={zoom}
           onRotate={(dx,dy)=>{rotate(dx*sensitivity);setPitch(v=>Math.max(-.35,Math.min(1.15,v+dy*sensitivity)))}} onZoom={adjustZoom} />}
         {danger>0 && fx.particles && <div className="absolute inset-0 pointer-events-none" style={{boxShadow:'inset 0 0 90px #ff2244',opacity:danger*.52}}/>}
-        {playing && watched && <aside className="night-map" aria-label="Arena map">
-          <strong style={{left:50+watched.x*2+'%',top:50+watched.z*2+'%',transform:'rotate('+(-camera-(behind?Math.PI:0))+'rad)',color:'white',zIndex:2}}>▲</strong>
-          {houses.map(h=><i key={h.name} style={{background:snapshot.challenge==="shelter"||snapshot.target===houses.indexOf(h)&&["key","symbol","upstairs","blue-door"].includes(snapshot.challenge)?"#178e83":undefined,left:50+h.x*2+'%',top:50+h.z*2+'%'}} />)}
-          {snapshot.players.filter(p=>p.alive).map(p=><b key={p.id} style={{left:50+p.x*2+'%',top:50+p.z*2+'%',background:p.id===subject?'white':'#5eead4'}} />)}
-          <b style={{left:50+snapshot.monster.x*2+'%',top:50+snapshot.monster.z*2+'%',background:'#ff4562'}} />
-          {destination && <>
-            <em style={{left:50+destination.x*2+'%',top:50+destination.z*2+'%'}}>◆</em>
-            <span style={{transform:`rotate(${Math.atan2(destination.x-watched.x,watched.z-destination.z)+camera+(behind?Math.PI:0)}rad)`}}>↑</span>
-          </>}
-        </aside>}
+        {playing && watched && <>
+          <aside className="night-map" aria-label="Arena map">
+            <svg viewBox="-23 -23 46 46" aria-hidden="true">
+              <path stroke="#82909a" strokeWidth="4.6" d="M-21 0H21 M0 -21V21"/>
+              <path stroke="#fff2b8" strokeWidth=".3" strokeDasharray="1 1" d="M-21 0H21 M0 -21V21"/>
+              {houses.map((h,i)=><g key={h.name} transform={`translate(${h.x} ${h.z})`}>
+                <rect x="-4" y="-4" width="8" height="8" rx=".6" fill={h.color} stroke="#efe6cd" strokeWidth=".35"/>
+                <path d="M-4 0L0 -3.8L4 0V4H-4Z" fill="#19263877"/>
+                <path d="M-1.4 4H1.4" stroke={snapshot.doors[i]?'#8fffd6':'#ff835c'} strokeWidth="1.2"/>
+              </g>)}
+              {next && <polyline points={[watched,...guide.path].map(p=>p.x+','+p.z).join(' ')} fill="none" stroke="#ffdb72" strokeWidth=".85" strokeDasharray="1.5 .8"/>}
+              {guide.path.slice(-1).map(p=><circle key="goal" cx={p.x} cy={p.z} r="1.7" fill="#ffdb72"/>)}
+              {snapshot.players.filter(p=>p.alive&&p.id!==subject).map(p=><circle key={p.id} cx={p.x} cy={p.z} r=".8" fill="#76f9e0"/>)}
+              <circle cx={snapshot.monster.x} cy={snapshot.monster.z} r="1.3" fill="#ff4965"/>
+              <path d="M0 -3L2 2L0 1.2L-2 2Z" fill="white" stroke="#10243c" strokeWidth=".45"
+                transform={`translate(${watched.x} ${watched.z}) rotate(${-camera*180/Math.PI-(behind?180:0)})`}/>
+            </svg>
+          </aside>
+          {!eliminated && guide.label && <button type="button" className="night-guide" onClick={centerView} aria-label="Face objective">
+            {next ? <ArrowUp size={22} strokeWidth={3} style={{transform:'rotate('+screenAngle+'rad)'}}/> : <Compass size={18}/>}
+            {nearby>=0 && !snapshot.doors[nearby] && next ? 'Open door' : guide.label}
+          </button>}
+        </>}
         {phase === 'lobby' && <ul aria-label="Waiting players" className="grid max-h-32 grid-cols-2 gap-1 overflow-y-auto sm:grid-cols-4">
           {snapshot.players.map(player => <li key={player.id} className="flex items-center gap-2 rounded-lg bg-white/5 p-1.5 text-xs">
             <img src={companionPortrait(player.companion as CharmId)} alt="" className="size-8 object-contain" />
@@ -509,25 +540,30 @@ export default function ShelterRun({ userId, onClose, onOpenCollection }: {
           <button type="button" onClick={() => setSpectator(alive[(watchedIndex+1)%alive.length]?.id)} disabled={alive.length < 2}
             className="night-spectate flex items-center gap-2 rounded-xl bg-white/10 px-3 py-2 text-sm"><Eye size={16} /> Spectate {alive.length ? alive[watchedIndex].name : ''} · Next camera</button>
           : <div className="night-controls">
-            <div aria-label="Movement joystick" className="relative size-20 touch-none rounded-full border border-indigo-300/40 bg-black/25"
-              onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); placeStick(event); }}
-              onPointerMove={event => { if (event.currentTarget.hasPointerCapture(event.pointerId)) placeStick(event); }}
+            <div aria-label="Movement joystick" className="night-pad"
+              onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);placeStick(e)}}
+              onPointerMove={e=>{if(e.currentTarget.hasPointerCapture(e.pointerId)) placeStick(e)}}
               onPointerUp={clearStick} onPointerCancel={clearStick} onLostPointerCapture={clearStick}>
-              <span className="pointer-events-none absolute left-1/2 top-1/2 size-8 -translate-1/2 rounded-full bg-indigo-200"
-                style={{ marginLeft: stick.x * 21, marginTop: stick.y * 21 }} />
+              {Array.from({length:8},(_,i)=>{
+                const a=i*Math.PI/4;
+                return <ArrowUp key={i} size={19} strokeWidth={3} aria-hidden="true"
+                  color={stick.x*Math.sin(a)-stick.y*Math.cos(a)>.95?'#ffda72':'#cde6ff'}
+                  style={{left:50+Math.sin(a)*37+'%',top:50-Math.cos(a)*37+'%',transform:'rotate('+a+'rad)'}}/>;
+              })}
+              <i style={{left:50+stick.x*17+'%',top:50+stick.y*17+'%'}}/>
             </div>
-            <div className="flex max-w-[58vw] flex-wrap justify-end gap-1.5 text-xs font-bold">
-              <button type="button" aria-label="Hold to look behind" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);setBehind(true)}} onLostPointerCapture={()=>setBehind(false)}><Eye size={17}/></button>
-              <button type="button" aria-label="Zoom in" onClick={()=>adjustZoom(-1.5)}>＋</button>
-              <button type="button" aria-label="Zoom out" onClick={()=>adjustZoom(1.5)}>−</button>
-              <button type="button" aria-label="Rotate camera left" onClick={() => rotate(Math.PI / 4)} className="rounded-lg bg-white/10 p-2"><RotateCcw size={16} /></button>
-              <button type="button" aria-label="Rotate camera right" onClick={() => rotate(-Math.PI / 4)} className="rounded-lg bg-white/10 p-2"><RotateCw size={16} /></button>
-              <button type="button" onClick={() => setSprint(value => !value)} aria-pressed={sprint} className="flex items-center gap-1 rounded-lg bg-white/10 p-2 aria-pressed:bg-indigo-700"><Footprints size={15} /> Sprint</button>
-              <button type="button" onClick={() => setCrouch(value => !value)} aria-pressed={crouch} className="rounded-lg bg-white/10 p-2 aria-pressed:bg-indigo-700">Crouch</button>
-              <button type="button" onClick={() => send('jump')} className="rounded-lg bg-white/10 p-2">Jump</button>
-              <button type="button" onClick={() => send('interact')} className="flex items-center gap-1 rounded-lg bg-indigo-700 p-2"><DoorOpen size={15} /> {interaction}</button>
+            <div className="night-actions">
+              <button type="button" onClick={()=>{setCrouch(false);setSprint(v=>!v)}} aria-pressed={sprint}><Footprints size={17}/>Sprint</button>
+              <button type="button" onClick={()=>{setSprint(false);setCrouch(v=>!v)}} aria-pressed={crouch}>{crouch?'Stand':'Crouch'}</button>
+              <button type="button" onClick={()=>send('jump')}><ArrowUpFromLine size={18}/>Jump</button>
+              <button type="button" onClick={()=>send('interact')}><DoorOpen size={19}/>{interaction}</button>
             </div>
-            <div className="w-full text-xs text-indigo-100">
+            <div className="night-camera">
+              <button type="button" aria-label="Rotate camera left" onClick={()=>rotate(Math.PI/4)}><RotateCcw size={17}/></button>
+              <button type="button" aria-label="Hold to look behind" onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);setBehind(true)}} onLostPointerCapture={()=>setBehind(false)}><Eye size={18}/></button>
+              <button type="button" aria-label="Rotate camera right" onClick={()=>rotate(-Math.PI/4)}><RotateCw size={17}/></button>
+            </div>
+            <div className="night-vitals w-full text-xs text-indigo-100">
               <label className="flex items-center gap-2">Stamina <progress max={100} value={self?.stamina ?? 100} className="h-2 accent-indigo-300" /></label>
               <p className="mt-1 hidden md:block">WASD or arrows · Shift sprint · Space jump · C crouch · E interact · Q/R camera · Hold B to look back</p>
               {self?.key && <p>Key collected.</p>}

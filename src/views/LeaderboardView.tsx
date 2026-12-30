@@ -1,7 +1,8 @@
+import {useResumeChoice} from '../utils/resume';
 import { MEMBERSHIP_NAMES } from '../utils/membershipNames';
 import React, { useState } from 'react';
 import { LeaderboardEntry } from '../types';
-import { INITIAL_LEADERBOARD } from '../utils/storage';
+import { useLiveList } from '../utils/liveList';
 import { Trophy, Coins, Crown, Diamond, Star, Sparkles, Flame, Shield, Search, X } from 'lucide-react';
 import ProfilePopupModal from '../components/ProfilePopupModal';
 
@@ -10,12 +11,15 @@ interface LeaderboardViewProps {
 }
 
 export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
-  const [activeTab, setActiveTab] = useState<'points' | 'coins-spent'>('points');
+  const [activeTab, setActiveTab] = useResumeChoice('ranking',['points','coins-spent'] as const,'points');
   const [selectedUser, setSelectedUser] = useState<any>(null);
   const [searchQuery, setSearchQuery] = useState('');
 
   // Sort based on active tab
-  const sortedEntries = [...INITIAL_LEADERBOARD]
+  const {rows,error} = useLiveList<LeaderboardEntry>('leaderboard/'+activeTab+'?online=true');
+  const sortedEntries = rows.map(row => ({...row, photoUrl:row.photoUrl || '/avatars/default-1-panda.png',
+    coinsSpent:row.coinsSpent ?? 0, pointsEarned:row.pointsEarned ?? 0, gameWins:row.gameWins ?? 0,
+    tournamentsWon:row.tournamentsWon ?? 0, gameRunnerUps:row.gameRunnerUps ?? 0}))
     .sort((a, b) => {
       if (activeTab === 'points') {
         return b.pointsEarned - a.pointsEarned;
@@ -31,7 +35,7 @@ export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
       e.username.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const top3 = sortedEntries.slice(0, 3);
+  const top3 = searchQuery.trim() ? [] : sortedEntries.slice(0, 3);
   const remaining = searchQuery.trim() ? filteredEntries : sortedEntries.slice(3);
 
   // Octagon Neon Frame
@@ -99,7 +103,7 @@ export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
         <div className="pt-3 flex flex-col sm:flex-row items-center justify-center gap-3">
           <div className="inline-flex p-1 rounded-xl bg-zinc-900/90 border border-white/10 gap-1">
             <button
-              onClick={() => setActiveTab('points')}
+              data-guide="points" onClick={() => setActiveTab('points')}
               className={`px-4 py-2 rounded-lg text-xs font-extrabold flex items-center gap-2 transition-all ${
                 activeTab === 'points'
                   ? 'bg-gradient-to-r from-amber-400 to-amber-500 text-zinc-950 shadow-md shadow-amber-500/20'
@@ -110,7 +114,7 @@ export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
               <span>Points Leaderboard</span>
             </button>
             <button
-              onClick={() => setActiveTab('coins-spent')}
+              data-guide="spent" onClick={() => setActiveTab('coins-spent')}
               className={`px-4 py-2 rounded-lg text-xs font-extrabold flex items-center gap-2 transition-all ${
                 activeTab === 'coins-spent'
                   ? 'bg-gradient-to-r from-purple-500 to-pink-500 text-white shadow-md shadow-purple-500/20'
@@ -144,6 +148,9 @@ export default function LeaderboardView({ onOpenDm }: LeaderboardViewProps) {
         </div>
       </div>
 
+      {!filteredEntries.length && <p className="text-center text-sm text-slate-300">
+        {error ? 'Rankings unavailable.' : searchQuery.trim() ? 'No matching online players.' : 'No ranked players online right now.'}
+      </p>}
       {/* Top 3 Arena Podium */}
       <div className="grid grid-cols-3 gap-2 sm:gap-4 max-w-2xl mx-auto pt-6 items-end">
         {/* Rank 2 (Left) */}

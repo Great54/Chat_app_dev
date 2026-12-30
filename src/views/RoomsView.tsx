@@ -1,6 +1,9 @@
+import {useResumeChoice} from '../utils/resume';
+import { roomImage } from '../utils/accountApi';
 import React, { useState } from 'react';
 import { Room } from '../types';
-import { INITIAL_ROOMS, INITIAL_MEMBERS } from '../utils/storage';
+import { useLiveList } from '../utils/liveList';
+import { INITIAL_ROOMS } from '../utils/storage';
 import { useAuth } from '../contexts/AuthContext';
 import {
   Star,
@@ -19,19 +22,40 @@ import {
 } from 'lucide-react';
 
 interface RoomsViewProps {
-  onSelectRoom: (roomId: string) => void;
+  onSelectRoom: (room: Room) => void;
 }
 
-export type RoomCategoryFilter = 'all' | 'gaming' | 'global' | 'music' | 'fandom' | 'favorites';
+export type RoomCategoryFilter = 'all' | 'countries' | 'gaming' | 'global' | 'music' | 'fandom' | 'favorites';
 
 export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
-  const { favoriteRoomIds, toggleFavorite, autoJoin } = useAuth();
-  const [rooms] = useState<Room[]>(INITIAL_ROOMS);
-  const [categoryFilter, setCategoryFilter] = useState<RoomCategoryFilter>('all');
-  const [sortBy, setSortBy] = useState<'trending' | 'active' | 'popular'>('trending');
+  const { user, favoriteRoomIds, toggleFavorite, autoJoin } = useAuth();
+  const { rows: remote } = useLiveList<Room>('rooms');
+  const rooms = INITIAL_ROOMS.map(room => {
+    const live = remote.find(r => r.roomName === room.roomName);
+    return {
+      ...room,
+      currentUserCount: live?.currentUserCount ?? 0,
+      roomDescription: room.flag ? live?.roomDescription || room.roomDescription : room.roomDescription,
+      roomBanner: room.flag ? roomImage(live?.roomBanner) || room.roomBackground : room.roomBanner,
+    };
+  });
+  const support = 'gencvibez.support@gmail.com';
+  const draft = [
+    'Hello, I would like to become a room owner.',
+    'Username: @' + user.username,
+    'Room name: ',
+    'Room bio: ',
+    'Attachments: room logo and background image',
+  ].join('\r\n');
+  const ownershipLink = `mailto:${support}?subject=Room%20ownership%20request&body=${encodeURIComponent(draft)}`;
+  const [categoryFilter, setCategoryFilter] = useResumeChoice<RoomCategoryFilter>('category',['all','countries','global','music','gaming','fandom','favorites'],'all');
+  const [sortBy, setSortBy] = useResumeChoice('sorting',['trending','active','popular'] as const,'trending');
   const [searchQuery, setSearchQuery] = useState('');
   const [autoJoining, setAutoJoining] = useState(false);
   const [peekingRoomId, setPeekingRoomId] = useState<string | null>(null);
+
+  const peek = remote.find(r=>r.roomName===rooms.find(room=>room.id===peekingRoomId)?.roomName);
+  const {rows: roster} = useLiveList<{userId:string; displayName:string; profilePhoto?:string}>(peek ? 'rooms/'+peek.id+'/members' : '');
 
   // Dynamic vibe metadata for rooms
   const ROOM_DAY_METADATA: Record<string, { scene: string; sceneIcon: any; vibeTag: string }> = {
@@ -60,7 +84,9 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
   const filteredRooms = rooms
     .filter((r) => {
       let matchesCategory = true;
-      if (categoryFilter === 'favorites') {
+      if (categoryFilter === 'countries') {
+        matchesCategory = r.roomCategory === 'Country';
+      } else if (categoryFilter === 'favorites') {
         matchesCategory = favoriteRoomIds.includes(r.id);
       } else if (categoryFilter === 'gaming') {
         matchesCategory =
@@ -101,7 +127,8 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
       const res = autoJoin();
       setAutoJoining(false);
       if (res) {
-        onSelectRoom(res.roomId);
+        const room = rooms.find(r => r.id === res.roomId);
+        if (room) onSelectRoom(room);
       }
     }, 400);
   };
@@ -154,12 +181,21 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
         <div className="absolute top-0 right-0 w-80 h-80 bg-amber-200/40 rounded-full blur-3xl pointer-events-none" />
       </div>
 
+      <details className="rounded-2xl bg-white px-4 py-3 text-sm text-slate-700 shadow-sm">
+        <summary className="cursor-pointer font-bold text-violet-700">Want to own a room? Email the host</summary>
+        <p className="mt-2">Include your username, room name and a short room bio. Attach your room logo and background image. The host will review your request and add the images and bio if approved.</p>
+        <a href={ownershipLink} className="mt-2 inline-block break-all font-bold text-violet-700 underline underline-offset-4">
+          Email {support}
+        </a>
+      </details>
+
       {/* Filter, Dynamic Sorter & Search Bar - Borderless & Smooth */}
       <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3">
         {/* Category Filter Pills */}
         <div className="flex items-center gap-1.5 p-1.5 bg-slate-100/90 rounded-2xl overflow-x-auto shadow-xs">
           {[
             { id: 'all', label: `All (${rooms.length})` },
+            { id: 'countries', label: '🌏 Countries' },
             { id: 'gaming', label: '🎮 Gaming' },
             { id: 'global', label: '🌐 Global' },
             { id: 'music', label: '🎵 Music' },
@@ -167,7 +203,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
             { id: 'favorites', label: `★ Liked (${favoriteRoomIds.length})` },
           ].map((cat) => (
             <button
-              key={cat.id}
+              key={cat.id} data-guide={cat.id}
               onClick={() => setCategoryFilter(cat.id as RoomCategoryFilter)}
               className={`px-3.5 py-1.5 rounded-xl text-xs font-black shrink-0 transition-all ${
                 categoryFilter === cat.id
@@ -229,25 +265,26 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
           const isFav = favoriteRoomIds.includes(room.id);
           const isPeeking = peekingRoomId === room.id;
           const meta = ROOM_DAY_METADATA[room.id] || {
-            scene: 'Park',
-            sceneIcon: Trees,
+            scene: room.landmark || 'Park',
+            sceneIcon: room.landmark ? MapPin : Trees,
             vibeTag: 'Active Vibe',
           };
           const SceneIcon = meta.sceneIcon;
-          const roomMembers = INITIAL_MEMBERS[room.id] || INITIAL_MEMBERS['room-world'] || [];
+          const roomMembers = room.id===peekingRoomId ? roster : [];
 
           return (
             <div
               key={room.id}
               className="group min-w-0 bg-white rounded-2xl sm:rounded-3xl overflow-hidden transition-all duration-300 flex flex-col justify-between relative shadow-sm hover:shadow-xl cursor-pointer"
-              onClick={() => onSelectRoom(room.id)}
+              onClick={() => onSelectRoom(room)}
             >
               {/* Room Banner Area */}
               <div className="relative h-28 sm:h-40 bg-slate-100 overflow-hidden">
                 {room.roomBanner ? (
                   <img
                     src={room.roomBanner}
-                    alt={room.roomName}
+                    loading="lazy"
+                    alt={room.landmark && room.roomBanner === room.roomBackground ? room.landmark + ', ' + room.roomName : room.roomName}
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                   />
                 ) : (
@@ -272,7 +309,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                 {/* Category & Scene Badge - Borderless */}
                 <div className="absolute left-2 right-11 top-2 flex min-w-0 items-center gap-1.5 sm:left-3 sm:right-12 sm:top-3">
                   <span className="truncate px-1.5 py-1 sm:px-3 rounded-full bg-white/95 backdrop-blur-md text-[10px] font-black text-purple-700 shadow-sm">
-                    {room.roomCategory}
+                    {room.flag} {room.roomCategory}
                   </span>
                   <span className="px-3 py-1 rounded-full bg-amber-500 text-white text-[10px] font-black shadow-sm hidden md:flex items-center gap-1">
                     <SceneIcon className="w-3 h-3" />
@@ -338,7 +375,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                           className="flex items-center gap-1.5 px-2.5 py-1 bg-white rounded-xl shrink-0 shadow-xs"
                         >
                           <img
-                            src={m.photoUrl}
+                            src={m.profilePhoto || '/avatars/default-1-panda.png'}
                             alt={m.displayName}
                             className="w-5 h-5 rounded-lg object-cover bg-slate-100"
                           />
@@ -366,7 +403,7 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
                   </button>
 
                   <button
-                    onClick={(event) => { event.stopPropagation(); onSelectRoom(room.id); }}
+                    onClick={(event) => { event.stopPropagation(); onSelectRoom(room); }}
                     aria-label="Enter Room"
                     className="min-h-11 min-w-0 px-1 py-2.5 rounded-2xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:brightness-105 active:scale-[0.98] text-white text-xs font-black transition-all shadow-sm shadow-purple-600/25 flex items-center justify-center gap-1.5"
                   >
@@ -379,6 +416,15 @@ export default function RoomsView({ onSelectRoom }: RoomsViewProps) {
           );
         })}
       </div>
+      <details className="text-xs leading-6 text-slate-600">
+        <summary className="cursor-pointer font-semibold">Country room photo credits</summary>
+        <ul>
+          <li><a className="underline" href="https://commons.wikimedia.org/wiki/File:Taj-Mahal_CC0.jpg" target="_blank" rel="noreferrer">Taj Mahal</a> by Simon Steinberger · <a className="underline" href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" rel="noreferrer">CC0</a></li>
+          <li><a className="underline" href="https://commons.wikimedia.org/wiki/File:Borobudur_Sunrise.jpg" target="_blank" rel="noreferrer">Borobudur Sunrise</a> by Christopher Michel · <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a></li>
+          <li><a className="underline" href="https://commons.wikimedia.org/wiki/File:Chocolate_Hills_Bohol.JPG" target="_blank" rel="noreferrer">Chocolate Hills Bohol</a> by P199 · <a className="underline" href="https://creativecommons.org/licenses/by-sa/3.0/" target="_blank" rel="noreferrer">CC BY-SA 3.0</a></li>
+          <li><a className="underline" href="https://commons.wikimedia.org/wiki/File:Faisal_Mosque_and_Margalla_hills.jpg" target="_blank" rel="noreferrer">Faisal Mosque and Margalla Hills</a> by Ayesha Anees · <a className="underline" href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noreferrer">CC BY-SA 4.0</a></li>
+        </ul>
+      </details>
     </div>
   );
 }

@@ -122,18 +122,6 @@ def send_gift(token, receiver_id, gift_id):
         print(f"Send gift error: {e}")
         return None
 
-def purchase_vip(token, tier):
-    """Purchase VIP tier"""
-    try:
-        response = requests.post(f"{BASE_URL}/vip/purchase",
-            headers={"Authorization": f"Bearer {token}"},
-            json={"tier": tier}
-        )
-        return response
-    except Exception as e:
-        print(f"Purchase VIP error: {e}")
-        return None
-
 def claim_daily_reward(token):
     """Claim daily reward"""
     try:
@@ -401,64 +389,6 @@ def main():
         log_test("A sends gift to B", False,
                 f"Status: {gift_resp.status_code if gift_resp else 'None'}, "
                 f"Response: {gift_resp.text if gift_resp else 'None'}")
-    
-    print()
-
-    # Step 5: B purchases VIP
-    print("Step 5: User B purchases VIP (Pro tier)")
-    print("-" * 80)
-    
-    # Check B's coins
-    user_b_updated = get_user_profile(user_b_token)
-    b_coins = user_b_updated.get("coins", 0)
-    print(f"User B coins: {b_coins}")
-    
-    # VIP Pro costs 500 coins - B needs more coins
-    # Let's give B enough coins by claiming daily reward multiple times or just test with available coins
-    # For now, let's check if B has enough, if not, we'll note it
-    
-    if b_coins < 500:
-        print(f"⚠️  User B has insufficient coins ({b_coins}) for VIP Pro (500 coins)")
-        print("Skipping VIP purchase test - would need to add more coins first")
-        log_test("B purchases VIP", False, f"Insufficient coins: {b_coins} < 500")
-    else:
-        vip_resp = purchase_vip(user_b_token, "pro")
-        if vip_resp and vip_resp.status_code == 200:
-            log_test("B purchases VIP Pro", True)
-            
-            time.sleep(0.5)
-            
-            # Check B's feed for vip_purchased
-            b_feed_resp = get_feed(user_b_token)
-            if b_feed_resp and b_feed_resp.status_code == 200:
-                b_feed = b_feed_resp.json()
-                vip_purchased = any(item["type"] == "vip_purchased" for item in b_feed)
-                log_test("vip_purchased in B's feed", vip_purchased)
-            
-            # Check A's feed - should see B's vip_purchased (friends)
-            a_feed_resp = get_feed(user_a_token)
-            if a_feed_resp and a_feed_resp.status_code == 200:
-                a_feed = a_feed_resp.json()
-                b_vip_in_a_feed = any(
-                    item["type"] == "vip_purchased" and 
-                    item["user"]["id"] == user_b_id
-                    for item in a_feed
-                )
-                log_test("A sees B's vip_purchased (friend's activity)", b_vip_in_a_feed)
-            
-            # Check C's feed - should NOT see B's vip_purchased (not friends)
-            c_feed_resp = get_feed(user_c_token)
-            if c_feed_resp and c_feed_resp.status_code == 200:
-                c_feed = c_feed_resp.json()
-                b_vip_in_c_feed = any(
-                    item["type"] == "vip_purchased" and 
-                    item["user"]["id"] == user_b_id
-                    for item in c_feed
-                )
-                log_test("C does NOT see B's vip_purchased (not friends)", not b_vip_in_c_feed)
-        else:
-            log_test("B purchases VIP", False,
-                    f"Status: {vip_resp.status_code if vip_resp else 'None'}")
     
     print()
 

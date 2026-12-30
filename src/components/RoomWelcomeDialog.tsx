@@ -35,7 +35,7 @@ export default function RoomWelcomeDialog({ room, onEnter, onClose }: Props) {
           <X size={18} aria-hidden="true" />
         </button>
         <span aria-hidden="true" className="mx-auto mb-4 grid size-16 place-items-center rounded-3xl bg-white text-4xl shadow-md shadow-violet-200">
-          {ROOM_EMOJI[room.id] ?? '✨'}
+          {room.flag ?? ROOM_EMOJI[room.id] ?? '✨'}
         </span>
         <h2 id={titleId} className="font-serif text-3xl font-bold leading-tight tracking-tight">Welcome to {room.roomName}!</h2>
         <p id={descriptionId} className="mx-auto mt-3 max-w-xs text-sm leading-relaxed text-slate-700">{room.roomDescription}</p>
