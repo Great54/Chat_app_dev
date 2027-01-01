@@ -1,3 +1,4 @@
+import OddSignal from '../components/OddSignal';
 import { Clipboard } from '@capacitor/clipboard';
 import { serverRequest, accountServerConfigured } from '../utils/accountApi';
 import { useLiveList } from '../utils/liveList';
@@ -381,6 +382,7 @@ export default function GamingView({ onSelectRoom }: GamingViewProps) {
               <button data-guide="garage" onClick={()=>setRace(true)} className="mt-auto rounded-xl bg-lime-300 p-2.5 text-sm font-bold text-slate-950">Enter garage</button>
             </div>
           </article>
+          <OddSignal />
           {race && <Suspense fallback={<p>Loading track…</p>}><CanyonGP onClose={()=>setRace(false)} /></Suspense>}
           {AVAILABLE_GAMES.map((game) => (
             <article key={game.id}

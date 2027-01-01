@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 100" fill="none">
+<title>Odd Signal</title>
+<defs>
+ <linearGradient id="hood" x2=".9" y2="1"><stop stop-color="#ddd1ff"/><stop offset=".45" stop-color="#9c75ff"/><stop offset="1" stop-color="#4933ba"/></linearGradient>
+ <linearGradient id="edge" x2="0" y2="1"><stop stop-color="#cdfff3"/><stop offset="1" stop-color="#27edca"/></linearGradient>
+</defs>
+<g stroke="url(#edge)" stroke-width="5" stroke-linecap="round">
+<path d="M15 19Q-5 43 14 66M24 29Q14 43 23 55M97 19Q117 43 98 66M88 29Q98 43 89 55"/>
+</g>
+<path fill="url(#hood)" stroke="#cbbaff" stroke-width="2" d="M56 5Q76 10 83 45L93 72 56 95 19 72 29 45Q36 10 56 5Z"/>
+<path fill="#251557" d="M56 7Q64 23 64 34L82 43Q74 14 56 7M23 71L43 74 56 93 33 76Z"/>
+<path fill="#0b1028" d="M56 29Q78 36 84 62L56 86 28 62Q34 36 56 29"/>
+<path fill="url(#edge)" d="M35 47L53 55Q39 64 35 47M77 47L59 55Q73 64 77 47"/>
+<path stroke="#a28aff" stroke-width="3" d="M43 66L56 74 69 66"/>
+<circle cx="56" cy="18" r="4" fill="#a2ffe7"/>
+</svg>

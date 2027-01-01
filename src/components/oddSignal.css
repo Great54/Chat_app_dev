@@ -1,0 +1,105 @@
+.odd-cover {
+  display:flex;align-items:center;justify-content:center;gap:.65rem;height:7rem;
+  background: repeating-radial-gradient(circle at 20% 50%,transparent 0 13px,#64ffdc20 14px 15px),
+    linear-gradient(120deg,#005951,#151735 58%,#603aaa);
+  color:#a5ffec;font-size:clamp(1.15rem,5vw,1.65rem);font-weight:950;letter-spacing:-.05em;
+}
+dialog.odd {
+  margin:auto;width:min(94vw,31rem);max-height:90dvh;border:1px solid #ffffff35;
+  border-radius:1.6rem;color:#f5f5ff;background:linear-gradient(145deg,#183e46ef,#17162afa 42%,#291c46f7);
+  padding:1rem;box-shadow:0 20px 90px #04061980;backdrop-filter:blur(24px);overscroll-behavior:contain;
+}
+.odd::backdrop {background:#020510be;backdrop-filter:blur(5px)}
+.odd[open] {display:flex;flex-direction:column;gap:.8rem}
+.odd>* {flex-shrink:0}
+.odd header,.odd-line {display:flex;align-items:center;gap:.6rem;font-weight:850}
+.odd header {font-size:1.18rem;position:sticky;top:-1rem;z-index:2;background:#152937fa;padding:.5rem;border-radius:1rem}
+.odd header>button {margin-left:auto}
+.odd h2 {font-size:1.1rem;font-weight:850;overflow-wrap:anywhere}
+.odd p,.odd small {font-size:.86rem;line-height:1.5;color:#d8def1;overflow-wrap:anywhere}
+.odd p[role=alert] {color:#ffcda3}
+.odd button,.odd input,.odd select,.odd-panel {
+  background:#ffffff0d;border:1px solid #ffffff24;padding:.72rem;border-radius:.9rem;
+  font-size:.9rem;color:#fff;overflow-wrap:anywhere;min-width:0;
+}
+.odd button {cursor:pointer;font-weight:750;min-height:44px}
+.odd button.primary {background:#79f8dc;color:#072426}
+.odd button:disabled {opacity:.53;cursor:default}
+.odd button:enabled:hover {border-color:#75ffe6}
+.odd input {flex:1}
+.odd select {margin-left:.65rem;background:#1b2141}
+.odd-panel p {margin-top:.5rem}
+.odd-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.odd-grid small {display:block;margin-top:.25rem}
+.odd-log {max-height:27dvh;overflow:auto;background:#07092170;padding:.75rem;border-radius:1rem}
+.odd-log p+p {margin-top:.6rem}
+.odd-clock {margin-left:auto;border-radius:50%;padding:3px;animation:signal-pulse 2s ease-in-out infinite}
+.odd-clock b {display:grid;place-items:center;background:#162237;border-radius:50%;width:44px;height:44px;font-size:.76rem}
+@keyframes signal-pulse {50% {box-shadow:0 0 18px #67ffdd5e}}
+@media(prefers-reduced-motion:reduce){.odd-secret>span{transition:none}.odd-clock{animation:none}}
+.signal-felt {
+  width:100%;max-width:24rem;aspect-ratio:1;margin:auto;position:relative;isolation:isolate;
+  background:radial-gradient(circle,#126055,#093732 60%,#0a252a 61%,#355b57 63%,#152031 64%,#272546 69%,transparent 70%);
+}
+.signal-felt:before {
+  content:"";position:absolute;inset:17%;border:1px dashed #b0fce250;border-radius:100%;
+  box-shadow:0 0 55px #44e9b430,inset 0 0 25px #03141885;
+}
+.signal-center,.signal-seat {
+  position:absolute;transform:translate(-50%,-50%);display:grid;justify-items:center;text-align:center;
+  gap:2px;font-size:.78rem;line-height:1.2;
+}
+.signal-center {top:50%;left:50%;width:41%;color:#c3fff4}
+.signal-center small,.signal-seat small {font-size:.65rem;color:inherit;font-weight:650}
+.signal-seat {width:24%;z-index:1}
+.signal-seat strong {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:100%;color:white;font-size:.73rem;background:#091727dd;border-radius:8px;padding:2px 5px}
+.signal-avatar,.empty-seat {
+  display:grid;place-items:center;border-radius:50%;width:clamp(32px,9vw,42px);aspect-ratio:1;
+  border:2px solid currentColor;background:#111d30;position:relative;font-size:1rem;font-weight:900;
+}
+.empty-seat {border:1px dashed #aec6da86;font-size:.62rem;color:#b3c8df}
+.signal-avatar img {width:100%;height:100%;border-radius:50%;object-fit:cover}
+.speaking .signal-avatar {box-shadow:0 0 0 4px #fff,0 0 20px currentColor}
+.signal-tile {position:absolute;bottom:-2px;right:-9px;width:18px;height:24px;transform-style:preserve-3d;transition:transform .55s;transform:rotate(10deg)}
+.signal-tile i {position:absolute;inset:0;display:grid;place-items:center;background:#37326d;border:1px solid #ddd4ff;border-radius:4px;font:800 12px system-ui;color:white;backface-visibility:hidden}
+.signal-tile i+i {transform:rotateY(180deg);background:#7ffad6;color:#122d34}
+.signal-tile.seen {transform:rotate(10deg) rotateY(180deg)}
+.odd button.signal-card {background:none;padding:0;border:0;perspective:600px;width:88%;margin-bottom:4px}
+.signal-card>span {display:grid;transform-style:preserve-3d;transition:transform .5s}
+.signal-card .turned {transform:rotateY(180deg)}
+.signal-card b {grid-area:1/1;display:grid;justify-items:center;align-content:center;gap:4px;min-height:66px;border-radius:12px;border:1px solid #d4baff99;background:linear-gradient(140deg,#6241a2,#302853);backface-visibility:hidden;font-size:.78rem;overflow-wrap:anywhere}
+.signal-card b+b {transform:rotateY(180deg);background:#ffe7aa;color:#33294d}
+.signal-board {border:1px solid #ffffff21;background:#11142788;border-radius:1rem;overflow:hidden}
+.signal-board h3 {display:flex;align-items:center;justify-content:space-between;font-weight:800;padding:.55rem .8rem}
+.signal-board small {color:#79f8dc;font-size:.74rem}
+.signal-board .odd-log {border-radius:0;min-height:4rem;max-height:21dvh}
+.signal-post {font-size:.76rem;padding:.35rem .5rem;overflow-wrap:anywhere}
+.signal-post.clue {border-left:2px solid #f7cf8e;background:#ffffff08}
+.signal-board form {display:grid;padding:.5rem;gap:.5rem}
+@media(prefers-reduced-motion:reduce){.signal-card>span,.signal-tile{transition:none}}
+.odd-logo {width:3rem;height:auto;filter:drop-shadow(0 3px 8px #5a2de84a)}
+.odd-cover .odd-logo {width:4.4rem}
+.odd-title {font-weight:950;font-style:italic;letter-spacing:-.045em;line-height:1.05}
+.odd-title em {color:#83ffe4}
+.odd .signal-board {background:linear-gradient(135deg,#20213c,#13162d);border-color:#ffffff21;box-shadow:0 6px 24px #0002;font-family:'Plus Jakarta Sans Variable',system-ui,sans-serif}
+.signal-board h3 {display:flex;justify-content:flex-start;gap:.5rem;padding:.8rem 1rem;letter-spacing:-.02em}
+.signal-board h3 svg {color:#b39aff}
+.signal-board h3 small {margin-left:auto;font-weight:700;background:#67ffdc14;border-radius:20px;padding:.25rem .6rem;letter-spacing:0}
+.signal-board .odd-log {background:#0e1023a8;max-height:clamp(10rem,26dvh,19rem);padding:.8rem}
+.signal-post {display:flex;align-items:flex-end;gap:.55rem;padding:0}
+.signal-post+.signal-post {margin-top:.7rem}
+.signal-post.mine {flex-direction:row-reverse}
+.signal-post .signal-avatar {width:2.1rem;height:2.1rem;flex:none;overflow:hidden;border-width:1.5px}
+.signal-avatar img {border-radius:50%;object-fit:cover;display:block;min-width:0;min-height:0}
+.signal-bubble {background:#282b49;border:1px solid #ffffff0c;border-radius:1rem 1rem 1rem .22rem;padding:.5rem .8rem;max-width:80%;min-width:0}
+.mine .signal-bubble {background:linear-gradient(120deg,#26395a,#204252);border-color:#74ffdb29;border-radius:1rem 1rem .22rem 1rem}
+.signal-bubble>div {display:flex;align-items:baseline;gap:.6rem;font-size:.76rem;flex-wrap:wrap}
+.signal-bubble b {font-weight:800}
+.signal-bubble time {font-size:.64rem;color:#b5c3d9;margin-left:auto;font-variant-numeric:tabular-nums}
+.signal-bubble span {text-transform:uppercase;font-size:.6rem;font-weight:800;color:#ffd890;letter-spacing:.07em}
+.signal-bubble p {font-size:.95rem;line-height:1.52;color:#fafaff;font-weight:500;margin-top:.15rem;white-space:pre-wrap}
+.signal-board form {padding:.65rem}
+.signal-board input {font-size:1rem;font-weight:500;background:#0c1025aa;border-radius:1.4rem;padding:.7rem 1rem}
+.signal-board input:focus {outline:2px solid #74edd7;outline-offset:1px}
+.signal-board .odd-line button {border-radius:50%;display:grid;place-items:center;width:44px;height:44px;background:linear-gradient(140deg,#9affed,#53dcc7)}
+@media(max-width:410px){.odd-title {font-size:.95rem;max-width:4rem}.odd header .odd-logo {width:2.45rem}}

@@ -34,7 +34,7 @@ from routes import room_socket  # noqa: F401
 from routes import wallet  # noqa: F401
 from routes import friends  # noqa: F401
 from routes import notifications  # noqa: F401
-from routes import games, game_records  # noqa: F401
+from routes import games, game_records, odd_signal  # noqa: F401
 from routes import coins  # noqa: F401
 from routes import boards  # noqa: F401
 from routes import initial_rooms  # noqa: F401
